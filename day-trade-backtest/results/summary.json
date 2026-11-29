@@ -1,0 +1,1528 @@
+{
+  "EUA_acoes_2R": {
+    "operacoes": 153,
+    "dias_com_operacao": 57,
+    "acertos": 58,
+    "taxa_acerto": 0.3790849673202614,
+    "saidas": {
+      "stop": 82,
+      "horário": 42,
+      "alvo": 29
+    },
+    "bruto": -162.29489377331421,
+    "taxas": 2.5514719219666935,
+    "liquido": -164.8463656952809,
+    "liquido_pct_capital": -0.16484636569528088,
+    "media_ganho": 4.465569478444383,
+    "media_perda": -4.461572583632159,
+    "profit_factor": 0.6110732551070716,
+    "expectativa_R": -0.14179410928311614,
+    "expectativa_R_IC95": [
+      -0.3258873576610268,
+      0.05561859641759627
+    ],
+    "pior_dia": [
+      "2026-11-25",
+      -22.617253623085602
+    ],
+    "melhor_dia": [
+      "2026-10-20",
+      23.361035647510604
+    ],
+    "drawdown_max": 165.18048679717268,
+    "drawdown_max_pct_capital": 0.16518048679717268,
+    "drawdown_fundo_em": "2026-11-25",
+    "maior_seq_perdas": 10,
+    "sinais": 308,
+    "bloqueados_regra": 155,
+    "moeda": "US$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-03",
+      "2026-11-25"
+    ],
+    "sessoes": {
+      "SPY": 59,
+      "QQQ": 59,
+      "TSLA": 59,
+      "NVDA": 59,
+      "AAPL": 59,
+      "AMD": 59,
+      "META": 59,
+      "AMZN": 59,
+      "MSFT": 59
+    },
+    "sessoes_fora": [
+      "2026-11-27"
+    ]
+  },
+  "B3_fracionario_2R": {
+    "operacoes": 155,
+    "dias_com_operacao": 57,
+    "acertos": 48,
+    "taxa_acerto": 0.3096774193548387,
+    "saidas": {
+      "alvo": 39,
+      "horário": 17,
+      "stop": 99
+    },
+    "bruto": -181.83046195984343,
+    "taxas": 50.55339519624863,
+    "liquido": -232.38385715609206,
+    "liquido_pct_capital": -0.23238385715609206,
+    "media_ganho": 6.469004806387002,
+    "media_perda": -5.073795213669796,
+    "profit_factor": 0.5719551819373649,
+    "expectativa_R": -0.3866227115604385,
+    "expectativa_R_IC95": [
+      -0.5934719888926757,
+      -0.17430340180690848
+    ],
+    "pior_dia": [
+      "2026-11-03",
+      -26.912023355128976
+    ],
+    "melhor_dia": [
+      "2026-09-02",
+      15.996273414758141
+    ],
+    "drawdown_max": 292.21296455954814,
+    "drawdown_max_pct_capital": 0.29221296455954815,
+    "drawdown_fundo_em": "2026-11-26",
+    "maior_seq_perdas": 12,
+    "ir_daytrade_20pct": 7.492380567373492,
+    "liquido_apos_ir": -239.87623772346555,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        37.46190283686746,
+        7.492380567373492
+      ],
+      [
+        "2026-10",
+        -137.0928048022775,
+        0.0
+      ],
+      [
+        "2026-11",
+        -132.7529551906821,
+        0.0
+      ]
+    ],
+    "sinais": 233,
+    "bloqueados_regra": 78,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-27"
+    ],
+    "sessoes": {
+      "PETR4.SA": 60,
+      "VALE3.SA": 60,
+      "ITUB4.SA": 60,
+      "BBDC4.SA": 60,
+      "BBAS3.SA": 60,
+      "BOVA11.SA": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_2R": {
+    "operacoes": 42,
+    "dias_com_operacao": 42,
+    "acertos": 17,
+    "taxa_acerto": 0.40476190476190477,
+    "saidas": {
+      "alvo": 10,
+      "stop": 20,
+      "horário": 12
+    },
+    "bruto": -513.35,
+    "taxas": 21.0,
+    "liquido": -534.35,
+    "liquido_pct_capital": -0.53435,
+    "media_ganho": 186.55955882352941,
+    "media_perda": -148.2345,
+    "profit_factor": 0.8558095450114515,
+    "expectativa_R": 0.017363049200486966,
+    "expectativa_R_IC95": [
+      -0.34593138906568144,
+      0.39994269316909403
+    ],
+    "pior_dia": [
+      "2026-09-03",
+      -412.88437500000003
+    ],
+    "melhor_dia": [
+      "2026-09-02",
+      331.89375
+    ],
+    "drawdown_max": 1865.1875,
+    "drawdown_max_pct_capital": 1.8651875,
+    "drawdown_fundo_em": "2026-11-11",
+    "maior_seq_perdas": 4,
+    "ir_daytrade_20pct": 46.728125000000006,
+    "liquido_apos_ir": -581.078125,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        233.640625,
+        46.728125000000006
+      ],
+      [
+        "2026-10",
+        -1084.26875,
+        0.0
+      ],
+      [
+        "2026-11",
+        316.278125,
+        0.0
+      ]
+    ],
+    "bloqueados_regra": 0,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-26"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_filtro_risco_2R": {
+    "operacoes": 7,
+    "dias_com_operacao": 7,
+    "acertos": 4,
+    "taxa_acerto": 0.5714285714285714,
+    "saidas": {
+      "stop": 2,
+      "horário": 1,
+      "alvo": 4
+    },
+    "bruto": 448.43125000000003,
+    "taxas": 3.5,
+    "liquido": 444.93125000000003,
+    "liquido_pct_capital": 0.44493125000000006,
+    "media_ganho": 146.51406250000002,
+    "media_perda": -47.04166666666667,
+    "profit_factor": 4.152745792736936,
+    "expectativa_R": 0.8398969902278911,
+    "expectativa_R_IC95": [
+      -0.10921803190801913,
+      1.6947940260175625
+    ],
+    "pior_dia": [
+      "2026-11-19",
+      -66.16250000000001
+    ],
+    "melhor_dia": [
+      "2026-11-17",
+      198.88125000000002
+    ],
+    "drawdown_max": 74.9625,
+    "drawdown_max_pct_capital": 0.0749625,
+    "drawdown_fundo_em": "2026-09-17",
+    "maior_seq_perdas": 2,
+    "ir_daytrade_20pct": 88.98625,
+    "liquido_apos_ir": 355.94500000000005,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        -74.9625,
+        0.0
+      ],
+      [
+        "2026-11",
+        519.89375,
+        88.98625
+      ]
+    ],
+    "bloqueados_regra": 35,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-16",
+      "2026-11-19"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_venda_2R": {
+    "operacoes": 55,
+    "dias_com_operacao": 55,
+    "acertos": 19,
+    "taxa_acerto": 0.34545454545454546,
+    "saidas": {
+      "alvo": 13,
+      "stop": 31,
+      "horário": 11
+    },
+    "bruto": -2416.1875,
+    "taxas": 27.5,
+    "liquido": -2443.6875,
+    "liquido_pct_capital": -2.4436875,
+    "media_ganho": 193.71332236842107,
+    "media_perda": -170.1177951388889,
+    "profit_factor": 0.6009811420497542,
+    "expectativa_R": -0.12181632210049559,
+    "expectativa_R_IC95": [
+      -0.44342727928461706,
+      0.2170717305047366
+    ],
+    "pior_dia": [
+      "2026-09-03",
+      -412.88437500000003
+    ],
+    "melhor_dia": [
+      "2026-10-28",
+      358.56875
+    ],
+    "drawdown_max": 3366.234375,
+    "drawdown_max_pct_capital": 3.366234375,
+    "drawdown_fundo_em": "2026-11-23",
+    "maior_seq_perdas": 6,
+    "ir_daytrade_20pct": 0.0,
+    "liquido_apos_ir": -2443.6875,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        -1221.3437500000002,
+        0.0
+      ],
+      [
+        "2026-10",
+        -1128.9812500000005,
+        0.0
+      ],
+      [
+        "2026-11",
+        -93.36250000000001,
+        0.0
+      ]
+    ],
+    "bloqueados_regra": 0,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-27"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_venda_filtro_risco_2R": {
+    "operacoes": 8,
+    "dias_com_operacao": 8,
+    "acertos": 5,
+    "taxa_acerto": 0.625,
+    "saidas": {
+      "stop": 3,
+      "alvo": 5
+    },
+    "bruto": 552.825,
+    "taxas": 4.0,
+    "liquido": 548.825,
+    "liquido_pct_capital": 0.548825,
+    "media_ganho": 154.48250000000002,
+    "media_perda": -74.52916666666667,
+    "profit_factor": 3.4546318555375413,
+    "expectativa_R": 0.8801948747119233,
+    "expectativa_R_IC95": [
+      -0.2166723974486152,
+      1.640704570350006
+    ],
+    "pior_dia": [
+      "2026-09-16",
+      -96.484375
+    ],
+    "melhor_dia": [
+      "2026-11-17",
+      198.88125000000002
+    ],
+    "drawdown_max": 96.484375,
+    "drawdown_max_pct_capital": 0.096484375,
+    "drawdown_fundo_em": "2026-09-16",
+    "maior_seq_perdas": 1,
+    "ir_daytrade_20pct": 109.765,
+    "liquido_apos_ir": 439.06000000000006,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        89.87187500000002,
+        17.974375000000006
+      ],
+      [
+        "2026-10",
+        -60.940625000000004,
+        0.0
+      ],
+      [
+        "2026-11",
+        519.89375,
+        91.79062499999999
+      ]
+    ],
+    "bloqueados_regra": 47,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-16",
+      "2026-11-19"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "EUA_acoes_2R_sem_custos": {
+    "operacoes": 153,
+    "dias_com_operacao": 57,
+    "acertos": 58,
+    "taxa_acerto": 0.3790849673202614,
+    "saidas": {
+      "stop": 82,
+      "horário": 42,
+      "alvo": 29
+    },
+    "bruto": -119.98995178222648,
+    "taxas": 0.0,
+    "liquido": -119.98995178222648,
+    "liquido_pct_capital": -0.11998995178222649,
+    "media_ganho": 4.657477595888335,
+    "media_perda": -4.106564761513157,
+    "profit_factor": 0.6924309739710434,
+    "expectativa_R": -0.058743116280735794,
+    "expectativa_R_IC95": [
+      -0.2412661283662271,
+      0.13522755428663294
+    ],
+    "pior_dia": [
+      "2026-11-25",
+      -21.719984741210908
+    ],
+    "melhor_dia": [
+      "2026-10-20",
+      23.966032714843777
+    ],
+    "drawdown_max": 123.50368408203113,
+    "drawdown_max_pct_capital": 0.12350368408203113,
+    "drawdown_fundo_em": "2026-11-25",
+    "maior_seq_perdas": 10,
+    "sinais": 308,
+    "bloqueados_regra": 155,
+    "moeda": "US$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-03",
+      "2026-11-25"
+    ],
+    "sessoes": {
+      "SPY": 59,
+      "QQQ": 59,
+      "TSLA": 59,
+      "NVDA": 59,
+      "AAPL": 59,
+      "AMD": 59,
+      "META": 59,
+      "AMZN": 59,
+      "MSFT": 59
+    },
+    "sessoes_fora": [
+      "2026-11-27"
+    ]
+  },
+  "B3_fracionario_2R_sem_custos": {
+    "operacoes": 155,
+    "dias_com_operacao": 57,
+    "acertos": 49,
+    "taxa_acerto": 0.3161290322580645,
+    "saidas": {
+      "alvo": 39,
+      "horário": 17,
+      "stop": 99
+    },
+    "bruto": -63.42046195983874,
+    "taxas": 0.0,
+    "liquido": -63.42046195983874,
+    "liquido_pct_capital": -0.06342046195983873,
+    "media_ganho": 7.1297980327995445,
+    "media_perda": -3.8941562789341173,
+    "profit_factor": 0.8463579265832897,
+    "expectativa_R": -0.09904618032264396,
+    "expectativa_R_IC95": [
+      -0.29672722944100655,
+      0.10743641724666261
+    ],
+    "pior_dia": [
+      "2026-11-03",
+      -22.11002574920658
+    ],
+    "melhor_dia": [
+      "2026-11-26",
+      19.350015258789078
+    ],
+    "drawdown_max": 184.4702996063231,
+    "drawdown_max_pct_capital": 0.1844702996063231,
+    "drawdown_fundo_em": "2026-11-26",
+    "maior_seq_perdas": 12,
+    "ir_daytrade_20pct": 17.727971115112297,
+    "liquido_apos_ir": -81.14843307495104,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        88.63985557556148,
+        17.727971115112297
+      ],
+      [
+        "2026-10",
+        -85.29009788513163,
+        0.0
+      ],
+      [
+        "2026-11",
+        -66.77021965026861,
+        0.0
+      ]
+    ],
+    "sinais": 233,
+    "bloqueados_regra": 78,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-27"
+    ],
+    "sessoes": {
+      "PETR4.SA": 60,
+      "VALE3.SA": 60,
+      "ITUB4.SA": 60,
+      "BBDC4.SA": 60,
+      "BBAS3.SA": 60,
+      "BOVA11.SA": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_2R_sem_custos": {
+    "operacoes": 42,
+    "dias_com_operacao": 42,
+    "acertos": 17,
+    "taxa_acerto": 0.40476190476190477,
+    "saidas": {
+      "alvo": 10,
+      "stop": 20,
+      "horário": 12
+    },
+    "bruto": -419.3500000000001,
+    "taxas": 0.0,
+    "liquido": -419.3500000000001,
+    "liquido_pct_capital": -0.41935000000000006,
+    "media_ganho": 188.47132352941176,
+    "media_perda": -144.9345,
+    "profit_factor": 0.8842649610686207,
+    "expectativa_R": 0.037083770883260536,
+    "expectativa_R_IC95": [
+      -0.32555786081773486,
+      0.41881229540587456
+    ],
+    "pior_dia": [
+      "2026-09-03",
+      -409.38437500000003
+    ],
+    "melhor_dia": [
+      "2026-09-02",
+      333.39375
+    ],
+    "drawdown_max": 1781.1875,
+    "drawdown_max_pct_capital": 1.7811875,
+    "drawdown_fundo_em": "2026-11-11",
+    "maior_seq_perdas": 4,
+    "ir_daytrade_20pct": 54.228125000000006,
+    "liquido_apos_ir": -473.5781250000001,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        271.140625,
+        54.228125000000006
+      ],
+      [
+        "2026-10",
+        -1040.26875,
+        0.0
+      ],
+      [
+        "2026-11",
+        349.778125,
+        0.0
+      ]
+    ],
+    "bloqueados_regra": 0,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-26"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_filtro_risco_2R_sem_custos": {
+    "operacoes": 7,
+    "dias_com_operacao": 7,
+    "acertos": 4,
+    "taxa_acerto": 0.5714285714285714,
+    "saidas": {
+      "stop": 2,
+      "horário": 1,
+      "alvo": 4
+    },
+    "bruto": 460.43125000000003,
+    "taxas": 0.0,
+    "liquido": 460.43125000000003,
+    "liquido_pct_capital": 0.46043125,
+    "media_ganho": 148.01406250000002,
+    "media_perda": -43.875,
+    "profit_factor": 4.498053181386515,
+    "expectativa_R": 0.8711880377022576,
+    "expectativa_R_IC95": [
+      -0.0671453971138498,
+      1.7187752743281646
+    ],
+    "pior_dia": [
+      "2026-11-19",
+      -62.6625
+    ],
+    "melhor_dia": [
+      "2026-11-17",
+      200.38125000000002
+    ],
+    "drawdown_max": 68.9625,
+    "drawdown_max_pct_capital": 0.06896250000000001,
+    "drawdown_fundo_em": "2026-09-17",
+    "maior_seq_perdas": 2,
+    "ir_daytrade_20pct": 92.08625,
+    "liquido_apos_ir": 368.345,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        -68.9625,
+        0.0
+      ],
+      [
+        "2026-11",
+        529.39375,
+        92.08625
+      ]
+    ],
+    "bloqueados_regra": 35,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-16",
+      "2026-11-19"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_venda_2R_sem_custos": {
+    "operacoes": 55,
+    "dias_com_operacao": 55,
+    "acertos": 19,
+    "taxa_acerto": 0.34545454545454546,
+    "saidas": {
+      "alvo": 13,
+      "stop": 31,
+      "horário": 11
+    },
+    "bruto": -2288.1875,
+    "taxas": 0.0,
+    "liquido": -2288.1875,
+    "liquido_pct_capital": -2.2881875,
+    "media_ganho": 195.52911184210527,
+    "media_perda": -166.7566840277778,
+    "profit_factor": 0.6188412820783775,
+    "expectativa_R": -0.10280560247080978,
+    "expectativa_R_IC95": [
+      -0.4236304331685658,
+      0.23540658839198644
+    ],
+    "pior_dia": [
+      "2026-09-03",
+      -409.38437500000003
+    ],
+    "melhor_dia": [
+      "2026-10-28",
+      360.06875
+    ],
+    "drawdown_max": 3262.1343749999996,
+    "drawdown_max_pct_capital": 3.2621343749999996,
+    "drawdown_fundo_em": "2026-10-19",
+    "maior_seq_perdas": 6,
+    "ir_daytrade_20pct": 0.0,
+    "liquido_apos_ir": -2288.1875,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        -1161.8437500000002,
+        0.0
+      ],
+      [
+        "2026-10",
+        -1074.9812500000003,
+        0.0
+      ],
+      [
+        "2026-11",
+        -51.36250000000001,
+        0.0
+      ]
+    ],
+    "bloqueados_regra": 0,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-27"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_venda_filtro_risco_2R_sem_custos": {
+    "operacoes": 8,
+    "dias_com_operacao": 8,
+    "acertos": 5,
+    "taxa_acerto": 0.625,
+    "saidas": {
+      "stop": 3,
+      "alvo": 5
+    },
+    "bruto": 566.825,
+    "taxas": 0.0,
+    "liquido": 566.825,
+    "liquido_pct_capital": 0.566825,
+    "media_ganho": 155.98250000000002,
+    "media_perda": -71.02916666666667,
+    "profit_factor": 3.660057488121077,
+    "expectativa_R": 0.9101516569590032,
+    "expectativa_R_IC95": [
+      -0.17665731371395435,
+      1.6661308413261087
+    ],
+    "pior_dia": [
+      "2026-09-16",
+      -92.984375
+    ],
+    "melhor_dia": [
+      "2026-11-17",
+      200.38125000000002
+    ],
+    "drawdown_max": 92.984375,
+    "drawdown_max_pct_capital": 0.092984375,
+    "drawdown_fundo_em": "2026-09-16",
+    "maior_seq_perdas": 1,
+    "ir_daytrade_20pct": 113.36500000000001,
+    "liquido_apos_ir": 453.46000000000004,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        94.87187500000002,
+        18.974375000000006
+      ],
+      [
+        "2026-10",
+        -57.440625000000004,
+        0.0
+      ],
+      [
+        "2026-11",
+        529.39375,
+        94.390625
+      ]
+    ],
+    "bloqueados_regra": 47,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-16",
+      "2026-11-19"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "EUA_acoes_1R": {
+    "operacoes": 153,
+    "dias_com_operacao": 57,
+    "acertos": 68,
+    "taxa_acerto": 0.4444444444444444,
+    "saidas": {
+      "stop": 72,
+      "horário": 25,
+      "alvo": 56
+    },
+    "bruto": -172.43234790380717,
+    "taxas": 2.5511901007418656,
+    "liquido": -174.98353800454905,
+    "liquido_pct_capital": -0.17498353800454905,
+    "media_ganho": 3.182961198981243,
+    "media_perda": -4.604998818062042,
+    "profit_factor": 0.5529575706289982,
+    "expectativa_R": -0.17722448268476645,
+    "expectativa_R_IC95": [
+      -0.32599084838921233,
+      -0.02836348503285223
+    ],
+    "pior_dia": [
+      "2026-11-25",
+      -22.617253623085602
+    ],
+    "melhor_dia": [
+      "2026-10-20",
+      15.21083334759754
+    ],
+    "drawdown_max": 174.98353800454893,
+    "drawdown_max_pct_capital": 0.17498353800454894,
+    "drawdown_fundo_em": "2026-11-25",
+    "maior_seq_perdas": 6,
+    "sinais": 308,
+    "bloqueados_regra": 155,
+    "moeda": "US$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-03",
+      "2026-11-25"
+    ],
+    "sessoes": {
+      "SPY": 59,
+      "QQQ": 59,
+      "TSLA": 59,
+      "NVDA": 59,
+      "AAPL": 59,
+      "AMD": 59,
+      "META": 59,
+      "AMZN": 59,
+      "MSFT": 59
+    },
+    "sessoes_fora": [
+      "2026-11-27"
+    ]
+  },
+  "B3_fracionario_1R": {
+    "operacoes": 155,
+    "dias_com_operacao": 57,
+    "acertos": 76,
+    "taxa_acerto": 0.49032258064516127,
+    "saidas": {
+      "alvo": 74,
+      "horário": 7,
+      "stop": 74
+    },
+    "bruto": -104.57047325134643,
+    "taxas": 50.571164993651585,
+    "liquido": -155.141638244998,
+    "liquido_pct_capital": -0.155141638244998,
+    "media_ganho": 3.3140115056753676,
+    "media_perda": -5.15198117311805,
+    "profit_factor": 0.6188227131186592,
+    "expectativa_R": -0.25428224571985414,
+    "expectativa_R_IC95": [
+      -0.415606053776567,
+      -0.08912343879093534
+    ],
+    "pior_dia": [
+      "2026-11-18",
+      -22.828235243983855
+    ],
+    "melhor_dia": [
+      "2026-11-26",
+      20.10768798967135
+    ],
+    "drawdown_max": 183.28217183435112,
+    "drawdown_max_pct_capital": 0.1832821718343511,
+    "drawdown_fundo_em": "2026-11-25",
+    "maior_seq_perdas": 5,
+    "ir_daytrade_20pct": 0.37201838328909775,
+    "liquido_apos_ir": -155.5136566282871,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        1.8600919164454885,
+        0.37201838328909775
+      ],
+      [
+        "2026-10",
+        -81.62557038907201,
+        0.0
+      ],
+      [
+        "2026-11",
+        -75.3761597723715,
+        0.0
+      ]
+    ],
+    "sinais": 233,
+    "bloqueados_regra": 78,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-27"
+    ],
+    "sessoes": {
+      "PETR4.SA": 60,
+      "VALE3.SA": 60,
+      "ITUB4.SA": 60,
+      "BBDC4.SA": 60,
+      "BBAS3.SA": 60,
+      "BOVA11.SA": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_1R": {
+    "operacoes": 42,
+    "dias_com_operacao": 42,
+    "acertos": 21,
+    "taxa_acerto": 0.5,
+    "saidas": {
+      "alvo": 16,
+      "stop": 17,
+      "horário": 9
+    },
+    "bruto": -906.3156250000002,
+    "taxas": 21.0,
+    "liquido": -927.3156250000002,
+    "liquido_pct_capital": -0.9273156250000002,
+    "media_ganho": 115.17812500000001,
+    "media_perda": -159.3360119047619,
+    "profit_factor": 0.7228631093694255,
+    "expectativa_R": -0.053812200613070876,
+    "expectativa_R_IC95": [
+      -0.32733286807065615,
+      0.21901324893391652
+    ],
+    "pior_dia": [
+      "2026-09-03",
+      -412.88437500000003
+    ],
+    "melhor_dia": [
+      "2026-11-26",
+      286.9375
+    ],
+    "drawdown_max": 1684.9624999999996,
+    "drawdown_max_pct_capital": 1.6849624999999997,
+    "drawdown_fundo_em": "2026-11-11",
+    "maior_seq_perdas": 4,
+    "ir_daytrade_20pct": 0.0,
+    "liquido_apos_ir": -927.3156250000002,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        -23.115625000000023,
+        0.0
+      ],
+      [
+        "2026-10",
+        -912.478125,
+        0.0
+      ],
+      [
+        "2026-11",
+        8.278124999999989,
+        0.0
+      ]
+    ],
+    "bloqueados_regra": 0,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-26"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_filtro_risco_1R": {
+    "operacoes": 7,
+    "dias_com_operacao": 7,
+    "acertos": 6,
+    "taxa_acerto": 0.8571428571428571,
+    "saidas": {
+      "stop": 1,
+      "alvo": 6
+    },
+    "bruto": 361.265625,
+    "taxas": 3.5,
+    "liquido": 357.765625,
+    "liquido_pct_capital": 0.357765625,
+    "media_ganho": 70.26406250000001,
+    "media_perda": -63.81875,
+    "profit_factor": 6.6059641563020275,
+    "expectativa_R": 0.6998043246558688,
+    "expectativa_R_IC95": [
+      0.1637687716382172,
+      1.0028304467324107
+    ],
+    "pior_dia": [
+      "2026-09-16",
+      -63.81875
+    ],
+    "melhor_dia": [
+      "2026-11-17",
+      98.88125000000001
+    ],
+    "drawdown_max": 63.81875,
+    "drawdown_max_pct_capital": 0.06381875000000001,
+    "drawdown_fundo_em": "2026-09-16",
+    "maior_seq_perdas": 1,
+    "ir_daytrade_20pct": 71.55312500000001,
+    "liquido_apos_ir": 286.2125,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        0.8718749999999957,
+        0.17437499999999917
+      ],
+      [
+        "2026-11",
+        356.89375000000007,
+        71.37875000000001
+      ]
+    ],
+    "bloqueados_regra": 35,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-16",
+      "2026-11-19"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_venda_1R": {
+    "operacoes": 55,
+    "dias_com_operacao": 55,
+    "acertos": 24,
+    "taxa_acerto": 0.43636363636363634,
+    "saidas": {
+      "alvo": 18,
+      "stop": 26,
+      "horário": 11
+    },
+    "bruto": -2624.1875,
+    "taxas": 27.5,
+    "liquido": -2651.6875,
+    "liquido_pct_capital": -2.6516875,
+    "media_ganho": 113.78411458333333,
+    "media_perda": -173.62923387096777,
+    "profit_factor": 0.5073507810604028,
+    "expectativa_R": -0.1738020195924998,
+    "expectativa_R_IC95": [
+      -0.40848274297531684,
+      0.06782813581829446
+    ],
+    "pior_dia": [
+      "2026-09-03",
+      -412.88437500000003
+    ],
+    "melhor_dia": [
+      "2026-11-26",
+      286.9375
+    ],
+    "drawdown_max": 3120.234375,
+    "drawdown_max_pct_capital": 3.120234375,
+    "drawdown_fundo_em": "2026-11-23",
+    "maior_seq_perdas": 5,
+    "ir_daytrade_20pct": 0.0,
+    "liquido_apos_ir": -2651.6875,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        -870.34375,
+        0.0
+      ],
+      [
+        "2026-10",
+        -1379.9812500000005,
+        0.0
+      ],
+      [
+        "2026-11",
+        -401.36249999999995,
+        0.0
+      ]
+    ],
+    "bloqueados_regra": 0,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-27"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_venda_filtro_risco_1R": {
+    "operacoes": 8,
+    "dias_com_operacao": 8,
+    "acertos": 7,
+    "taxa_acerto": 0.875,
+    "saidas": {
+      "alvo": 7,
+      "stop": 1
+    },
+    "bruto": 493.82500000000005,
+    "taxas": 4.0,
+    "liquido": 489.82500000000005,
+    "liquido_pct_capital": 0.48982500000000007,
+    "media_ganho": 78.68080357142857,
+    "media_perda": -60.940625000000004,
+    "profit_factor": 9.03774165427414,
+    "expectativa_R": 0.7650943173558192,
+    "expectativa_R_IC95": [
+      0.29405419955127376,
+      1.0167011275447528
+    ],
+    "pior_dia": [
+      "2026-10-29",
+      -60.940625000000004
+    ],
+    "melhor_dia": [
+      "2026-09-16",
+      101.515625
+    ],
+    "drawdown_max": 60.94062500000001,
+    "drawdown_max_pct_capital": 0.06094062500000001,
+    "drawdown_fundo_em": "2026-10-29",
+    "maior_seq_perdas": 1,
+    "ir_daytrade_20pct": 97.965,
+    "liquido_apos_ir": 391.86,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        193.871875,
+        38.774375
+      ],
+      [
+        "2026-10",
+        -60.940625000000004,
+        0.0
+      ],
+      [
+        "2026-11",
+        356.89375000000007,
+        59.19062500000001
+      ]
+    ],
+    "bloqueados_regra": 47,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-16",
+      "2026-11-19"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "EUA_acoes_1R_sem_custos": {
+    "operacoes": 153,
+    "dias_com_operacao": 57,
+    "acertos": 68,
+    "taxa_acerto": 0.4444444444444444,
+    "saidas": {
+      "stop": 72,
+      "horário": 25,
+      "alvo": 56
+    },
+    "bruto": -134.66989990234364,
+    "taxas": 0.0,
+    "liquido": -134.66989990234364,
+    "liquido_pct_capital": -0.13466989990234365,
+    "media_ganho": 3.338113421271829,
+    "media_perda": -4.254842500574447,
+    "profit_factor": 0.6276356261499503,
+    "expectativa_R": -0.10438907620632012,
+    "expectativa_R_IC95": [
+      -0.2494381066716886,
+      0.040795272681624584
+    ],
+    "pior_dia": [
+      "2026-11-25",
+      -21.719984741210908
+    ],
+    "melhor_dia": [
+      "2026-10-20",
+      15.666027832031205
+    ],
+    "drawdown_max": 137.80385986328125,
+    "drawdown_max_pct_capital": 0.13780385986328125,
+    "drawdown_fundo_em": "2026-11-25",
+    "maior_seq_perdas": 6,
+    "sinais": 308,
+    "bloqueados_regra": 155,
+    "moeda": "US$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-03",
+      "2026-11-25"
+    ],
+    "sessoes": {
+      "SPY": 59,
+      "QQQ": 59,
+      "TSLA": 59,
+      "NVDA": 59,
+      "AAPL": 59,
+      "AMD": 59,
+      "META": 59,
+      "AMZN": 59,
+      "MSFT": 59
+    },
+    "sessoes_fora": [
+      "2026-11-27"
+    ]
+  },
+  "B3_fracionario_1R_sem_custos": {
+    "operacoes": 155,
+    "dias_com_operacao": 57,
+    "acertos": 77,
+    "taxa_acerto": 0.4967741935483871,
+    "saidas": {
+      "alvo": 74,
+      "horário": 7,
+      "stop": 74
+    },
+    "bruto": -1.8204732513423405,
+    "taxas": 0.0,
+    "liquido": -1.8204732513423405,
+    "liquido_pct_capital": -0.0018204732513423406,
+    "media_ganho": 3.9857160484016747,
+    "media_perda": -3.9579565253624525,
+    "profit_factor": 0.9941031690194986,
+    "expectativa_R": 0.008035785044009387,
+    "expectativa_R_IC95": [
+      -0.14340548650346538,
+      0.16417648401760543
+    ],
+    "pior_dia": [
+      "2026-10-06",
+      -18.099986572265564
+    ],
+    "melhor_dia": [
+      "2026-11-26",
+      23.189996490478556
+    ],
+    "drawdown_max": 77.99028327941872,
+    "drawdown_max_pct_capital": 0.07799028327941872,
+    "drawdown_fundo_em": "2026-11-25",
+    "maior_seq_perdas": 5,
+    "ir_daytrade_20pct": 9.93797087097171,
+    "liquido_apos_ir": -11.758444122314051,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        49.68985435485855,
+        9.93797087097171
+      ],
+      [
+        "2026-10",
+        -34.47010307311965,
+        0.0
+      ],
+      [
+        "2026-11",
+        -17.04022453308123,
+        0.0
+      ]
+    ],
+    "sinais": 233,
+    "bloqueados_regra": 78,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-27"
+    ],
+    "sessoes": {
+      "PETR4.SA": 60,
+      "VALE3.SA": 60,
+      "ITUB4.SA": 60,
+      "BBDC4.SA": 60,
+      "BBAS3.SA": 60,
+      "BOVA11.SA": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_1R_sem_custos": {
+    "operacoes": 42,
+    "dias_com_operacao": 42,
+    "acertos": 21,
+    "taxa_acerto": 0.5,
+    "saidas": {
+      "alvo": 16,
+      "stop": 17,
+      "horário": 9
+    },
+    "bruto": -821.3156250000002,
+    "taxas": 0.0,
+    "liquido": -821.3156250000002,
+    "liquido_pct_capital": -0.8213156250000002,
+    "media_ganho": 116.91622023809524,
+    "media_perda": -156.0264880952381,
+    "profit_factor": 0.7493357164248287,
+    "expectativa_R": -0.0361337712857831,
+    "expectativa_R_IC95": [
+      -0.30797779975801054,
+      0.23568516674959938
+    ],
+    "pior_dia": [
+      "2026-09-03",
+      -409.38437500000003
+    ],
+    "melhor_dia": [
+      "2026-11-26",
+      289.4375
+    ],
+    "drawdown_max": 1624.4625,
+    "drawdown_max_pct_capital": 1.6244625000000001,
+    "drawdown_fundo_em": "2026-11-11",
+    "maior_seq_perdas": 4,
+    "ir_daytrade_20pct": 2.0768749999999954,
+    "liquido_apos_ir": -823.3925000000002,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        10.384374999999977,
+        2.0768749999999954
+      ],
+      [
+        "2026-10",
+        -871.478125,
+        0.0
+      ],
+      [
+        "2026-11",
+        39.77812499999999,
+        0.0
+      ]
+    ],
+    "bloqueados_regra": 0,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-26"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_filtro_risco_1R_sem_custos": {
+    "operacoes": 7,
+    "dias_com_operacao": 7,
+    "acertos": 6,
+    "taxa_acerto": 0.8571428571428571,
+    "saidas": {
+      "stop": 1,
+      "alvo": 6
+    },
+    "bruto": 370.265625,
+    "taxas": 0.0,
+    "liquido": 370.265625,
+    "liquido_pct_capital": 0.370265625,
+    "media_ganho": 71.76406250000001,
+    "media_perda": -60.31875,
+    "profit_factor": 7.1384830587503885,
+    "expectativa_R": 0.7249135131011659,
+    "expectativa_R_IC95": [
+      0.1962750451385929,
+      1.02625551575142
+    ],
+    "pior_dia": [
+      "2026-09-16",
+      -60.31875
+    ],
+    "melhor_dia": [
+      "2026-11-17",
+      100.38125000000001
+    ],
+    "drawdown_max": 60.31875,
+    "drawdown_max_pct_capital": 0.060318750000000004,
+    "drawdown_fundo_em": "2026-09-16",
+    "maior_seq_perdas": 1,
+    "ir_daytrade_20pct": 74.05312500000001,
+    "liquido_apos_ir": 296.2125,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        5.871874999999996,
+        1.1743749999999993
+      ],
+      [
+        "2026-11",
+        364.39375000000007,
+        72.87875000000001
+      ]
+    ],
+    "bloqueados_regra": 35,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-16",
+      "2026-11-19"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_venda_1R_sem_custos": {
+    "operacoes": 55,
+    "dias_com_operacao": 55,
+    "acertos": 24,
+    "taxa_acerto": 0.43636363636363634,
+    "saidas": {
+      "alvo": 18,
+      "stop": 26,
+      "horário": 11
+    },
+    "bruto": -2506.1875,
+    "taxas": 0.0,
+    "liquido": -2506.1875,
+    "liquido_pct_capital": -2.5061875,
+    "media_ganho": 115.53411458333333,
+    "media_perda": -170.2905241935484,
+    "profit_factor": 0.525253924448375,
+    "expectativa_R": -0.15644509150167624,
+    "expectativa_R_IC95": [
+      -0.3905125144162442,
+      0.0838721937997279
+    ],
+    "pior_dia": [
+      "2026-09-03",
+      -409.38437500000003
+    ],
+    "melhor_dia": [
+      "2026-11-26",
+      289.4375
+    ],
+    "drawdown_max": 2987.734375,
+    "drawdown_max_pct_capital": 2.987734375,
+    "drawdown_fundo_em": "2026-11-23",
+    "maior_seq_perdas": 5,
+    "ir_daytrade_20pct": 0.0,
+    "liquido_apos_ir": -2506.1875,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        -816.84375,
+        0.0
+      ],
+      [
+        "2026-10",
+        -1327.9812500000005,
+        0.0
+      ],
+      [
+        "2026-11",
+        -361.36249999999995,
+        0.0
+      ]
+    ],
+    "bloqueados_regra": 0,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-01",
+      "2026-11-27"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  },
+  "WIN_compra_venda_filtro_risco_1R_sem_custos": {
+    "operacoes": 8,
+    "dias_com_operacao": 8,
+    "acertos": 7,
+    "taxa_acerto": 0.875,
+    "saidas": {
+      "alvo": 7,
+      "stop": 1
+    },
+    "bruto": 503.82500000000005,
+    "taxas": 0.0,
+    "liquido": 503.82500000000005,
+    "liquido_pct_capital": 0.5038250000000001,
+    "media_ganho": 80.18080357142857,
+    "media_perda": -57.440625000000004,
+    "profit_factor": 9.771231162613567,
+    "expectativa_R": 0.7886777671305072,
+    "expectativa_R_IC95": [
+      0.32358044108854744,
+      1.0377262549069468
+    ],
+    "pior_dia": [
+      "2026-10-29",
+      -57.440625000000004
+    ],
+    "melhor_dia": [
+      "2026-09-16",
+      103.015625
+    ],
+    "drawdown_max": 57.44062500000001,
+    "drawdown_max_pct_capital": 0.05744062500000001,
+    "drawdown_fundo_em": "2026-10-29",
+    "maior_seq_perdas": 1,
+    "ir_daytrade_20pct": 100.76500000000001,
+    "liquido_apos_ir": 403.06000000000006,
+    "ir_por_mes": [
+      [
+        "2026-09",
+        196.871875,
+        39.374375
+      ],
+      [
+        "2026-10",
+        -57.440625000000004,
+        0.0
+      ],
+      [
+        "2026-11",
+        364.39375000000007,
+        61.390625000000014
+      ]
+    ],
+    "bloqueados_regra": 47,
+    "moeda": "R$",
+    "capital": 1000.0,
+    "periodo": [
+      "2026-09-16",
+      "2026-11-19"
+    ],
+    "sessoes": {
+      "^BVSP": 60
+    },
+    "sessoes_fora": []
+  }
+}
