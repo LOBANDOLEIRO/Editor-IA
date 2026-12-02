@@ -261,6 +261,7 @@ class DemoTransport {
   }
   pid(p) {
     const idle = this.rpm < 1300, n = a => (Math.random() * 2 - 1) * a, w = v => [v >> 8 & 255, v & 255];
+    const accel = this.targetRpm > this.rpm + 150, cut = this.rpm > this.targetRpm + 150; // acelerando / corte de combustível
     switch (p) {
       case 0x00: case 0x20: case 0x40: return this.bitmap(p);
       case 0x01: return this.stored.length ? [0x80 | this.stored.length, 0x07, 0x61, 0x00] : [0x00, 0x07, 0x61, this.cleared ? 0x61 : 0x00];
@@ -276,11 +277,11 @@ class DemoTransport {
       case 0x10: return w(Math.round(((idle ? 3.2 : 9.6) + n(.2)) * 100));
       case 0x11: return [Math.round((idle ? 4 : 9) * 2.55)];
       case 0x13: return [0x03];
-      case 0x15: return [Math.round((.66 + n(.04)) * 200), 0xFF];
+      case 0x15: return [Math.round((cut ? .08 : .66 + n(.04)) * 200), 0xFF];
       case 0x1C: return [0x06];
       case 0x1F: return w(Math.round((Date.now() - this.t0) / 1000) + 300);
       case 0x21: return this.stored.length ? [0, 143] : [0, 0];
-      case 0x24: return [...w(Math.round((1 + n(.02)) * 32768)), ...w(13107)];
+      case 0x24: return [...w(Math.round((cut ? 1.99 : accel ? .88 : 1 + n(.02)) * 32768)), ...w(13107)];
       case 0x2F: return [115];
       case 0x30: return [this.cleared ? 0 : 40];
       case 0x31: return this.cleared ? [0, 0] : w(3200);
@@ -462,7 +463,7 @@ const PID = {
   0x44: { n: 'Lambda pedido', u: 'λ', d: 3, f: d => (d[0] * 256 + d[1]) * 2 / 65536 },
   0x46: { n: 'Temp. ambiente', u: '°C', d: 0, f: d => d[0] - 40 },
 };
-const LIVE_PIDS = [0x0C, 0x05, 0x06, 0x07, 0x24, 0x34, 0x14, 0x15, 0x04, 0x0E, 0x10, 0x11, 0x0F, 0x42, 0x03];
+const LIVE_PIDS = [0x0C, 0x05, 0x06, 0x07, 0x24, 0x34, 0x14, 0x15, 0x44, 0x04, 0x0E, 0x10, 0x11, 0x0F, 0x42, 0x03];
 const has = p => S.supported.has(p);
 function frontO2() { return [0x24, 0x34, 0x14].find(has) ?? null; }
 function livePids() {
@@ -487,6 +488,7 @@ const DTC = {
   P0013: 'VANOS de escape – circuito do solenoide', P0014: 'VANOS de escape – comando adiantado / desempenho', P0015: 'VANOS de escape – comando atrasado',
   P0016: 'Correlação virabrequim × comando de admissão', P0017: 'Correlação virabrequim × comando de escape',
   P0030: 'Aquecimento da sonda lambda dianteira – circuito', P0036: 'Aquecimento da sonda lambda traseira – circuito',
+  P0040: 'Sinais das sondas lambda trocados (no N46: dianteira × traseira)', P0041: 'Sinais das sondas traseiras trocados',
   P0100: 'Medidor de massa de ar (MAF) – circuito', P0101: 'Medidor de massa de ar (MAF) – leitura fora da faixa', P0102: 'Medidor de massa de ar – sinal baixo', P0103: 'Medidor de massa de ar – sinal alto',
   P0106: 'Sensor de pressão do coletor – fora da faixa', P0111: 'Sensor de temperatura do ar – fora da faixa', P0112: 'Sensor de temperatura do ar – sinal baixo', P0113: 'Sensor de temperatura do ar – sinal alto',
   P0116: 'Sensor de temperatura do motor – fora da faixa', P0117: 'Sensor de temperatura do motor – sinal baixo', P0118: 'Sensor de temperatura do motor – sinal alto',
@@ -521,7 +523,8 @@ const H = {
   coil: 'Problema elétrico na bobina desse cilindro: conector solto ou oxidado, chicote danificado ou a própria bobina.',
   inj: 'Problema elétrico no bico injetor: conector, chicote ou o próprio bico.',
   thermo: 'O termostato elétrico do N46 é um defeito comum: trava aberto e o motor não esquenta direito (aquecimento fraco, consumo maior).',
-  o2: 'Sonda lambda, aquecimento da sonda ou chicote. Um vazamento no escapamento antes da sonda também engana a leitura.',
+  o2: 'Sonda lambda, aquecimento da sonda ou chicote. Um vazamento no escapamento antes da sonda também engana a leitura. Rode o “Teste das sondas” com o motor quente.',
+  o2swap: 'A central achou que os sinais das sondas não batem com o esperado. O N46 tem uma fileira só de cilindros, então isso costuma ser a sonda dianteira e a traseira com conectores ou chicote invertidos (comum depois de mexer no escapamento ou trocar sonda), ou uma sonda com defeito respondendo errado. Confira os dois conectores e rode o “Teste das sondas” com o motor quente: ele mostra se cada sonda responde como deveria.',
   cat: 'Catalisador fraco. Muitas vezes é consequência de falhas de ignição prolongadas: resolva as falhas primeiro e confira de novo depois.',
   maf: 'Medidor de massa de ar (HFM) sujo ou com defeito, ou entrada de ar depois dele. Limpe só com spray próprio para MAF.',
   sensor: 'Sensor de posição (virabrequim/comando), conector ou roda fônica. Pode causar dificuldade para pegar e o motor apagando.',
@@ -543,6 +546,7 @@ function codeInfo(code) {
   else if (/^(P0172|P2188|P2178|P2196)$/.test(code)) hint = H.rich;
   else if (/^P001[0-7]$/.test(code)) hint = H.vanos;
   else if (code === 'P0128') hint = H.thermo;
+  else if (/^P004[01]$/.test(code)) hint = H.o2swap;
   else if (/^P01[3-6]\d$|^P003[0-9]$|^P227\d$/.test(code)) hint = H.o2;
   else if (/^P042\d$|^P209[67]$/.test(code)) hint = H.cat;
   else if (/^P010[0-3]$/.test(code)) hint = H.maf;
@@ -680,7 +684,7 @@ async function fullScan() {
   if (!requireConn()) return;
   stopLive(); S.busy = true; render();
   try {
-    const res = { when: new Date().toISOString(), demo: S.demo, info: S.info };
+    const res = { when: new Date().toISOString(), demo: S.demo, info: S.info, sup: [...S.supported].sort((a, b) => a - b) };
     setStatus('Lendo identificação…', 'busy'); res.vin = await readVIN();
     res.volt = await S.elm.at('ATRV');
     setStatus('Lendo estado da luz de injeção…', 'busy');
@@ -857,6 +861,13 @@ function misfireVerdict(r) {
       if (pendCyl.length) return { level: 'warn', cyl: pendCyl[0], title: `Sem contagem agora, mas há código pendente no cilindro ${pendCyl.join(', ')}`, text: 'Alguns carros só atualizam o contador no fim do ciclo. Vale o teste de troca de bobina nesse cilindro.' + roughTxt };
       return { level: rough ? 'warn' : 'ok', title: 'Nenhuma falha durante o teste', text: 'Se o problema é intermitente, repita com o motor frio, logo depois da partida, ou depois de rodar com o carro (a falha às vezes só aparece com carga).' + roughTxt + pendTxt };
     }
+    if (tot < 3) {
+      const ew = r.cyls.filter(c => num(c.ewma)), ewTot = ew.reduce((a, b) => a + b.ewma, 0);
+      const ewTop = ew.reduce((a, b) => b.ewma > (a?.ewma ?? -1) ? b : a, null);
+      const hist = ewTop && ewTop.ewma >= 3 && ewTop.ewma >= 0.6 * ewTot ? ` O histórico da central também aponta o cilindro ${ewTop.c} (média ${ewTop.ewma}), então é nele que vale ficar de olho.` : '';
+      const where = r.cyls.filter(c => c.delta > 0).map(c => c.c);
+      return { level: 'warn', cyl: where.length === 1 ? where[0] : undefined, title: `Só ${tot} falha${tot > 1 ? 's' : ''} no teste${where.length ? ` (cilindro ${where.join(' e ')})` : ''}`, text: 'É pouco demais para apontar um cilindro com segurança.' + hist + ' Repita com o motor frio, logo depois da partida, ou depois de rodar: falha intermitente costuma aparecer mais nessas horas.' + roughTxt + pendTxt };
+    }
     if (top.delta / tot >= 0.6 && top.delta >= 3) return { level: 'bad', cyl: top.c, title: `Falhas concentradas no cilindro ${top.c} (${top.delta} de ${tot})`, text: `Próximo passo: “Troca de bobina” trocando a bobina do cilindro ${top.c} com a de um cilindro vizinho.` + roughTxt + pendTxt };
     const set = r.cyls.filter(c => c.delta >= 3 && c.delta >= 0.3 * top.delta);
     if (set.length === 2 && set.reduce((a, b) => a + b.delta, 0) / tot >= 0.8) return { level: 'bad', cyl: set[0].c, cyls: set.map(c => c.c), title: `Falhas nos cilindros ${set.map(c => c.c).join(' e ')} (${set.map(c => c.delta).join(' e ')} de ${tot})`, text: 'Dois cilindros específicos: pode ser uma peça ruim em cada um ou uma causa comum aos dois (óleo nos poços das velas, ar falso perto deles). Siga o Plano guiado.' + roughTxt + pendTxt };
@@ -888,6 +899,7 @@ async function sampleWindow({ title, instr, secs, band, timeout }) {
     checkCancel();
     const r = { rpm: await readPid(0x0C) };
     r.stft = await readPid(0x06); r.ltft = await readPid(0x07);
+    if (has(0x03)) r.fs = await readPid(0x03);
     if (o2) r.o2 = await readPid(o2);
     if (rear) r.rear = await readPid(rear);
     const now = Date.now(), dt = (now - lastT) / 1000; lastT = now;
@@ -903,12 +915,17 @@ async function sampleWindow({ title, instr, secs, band, timeout }) {
   return { rows, o2 };
 }
 function stat(rows, k) { const a = rows.map(r => r[k]).filter(num); return { avg: avg(a), sd: sd(a), n: a.length }; }
+function modeOf(a) { const c = {}; a.forEach(v => c[v] = (c[v] || 0) + 1); const k = Object.keys(c).sort((x, y) => c[y] - c[x])[0]; return k == null ? null : +k; }
+function fuelStats(rows) {
+  const tot = rows.map(r => num(r.stft) && num(r.ltft) ? r.stft + r.ltft : null).filter(num);
+  const fs = rows.map(r => r.fs).filter(num);
+  return { stft: stat(rows, 'stft').avg, stftSd: stat(rows, 'stft').sd, ltft: stat(rows, 'ltft').avg, total: avg(tot), rpm: stat(rows, 'rpm').avg, rpmSd: stat(rows, 'rpm').sd, o2: stat(rows, 'o2'), rear: stat(rows, 'rear'), n: rows.length,
+    closed: fs.length ? fs.filter(v => v === 2).length / fs.length : null, fsMode: modeOf(fs) };
+}
+// Correção curta "congelada": quase sempre sinal de que a central não está usando a sonda
+const stftStuck = x => x.n >= 5 && num(x.stft) && Math.abs(x.stft) < 0.5 && x.stftSd < 0.3;
 function analyzeFuel(idle, high) {
-  const S1 = rows => {
-    const tot = rows.map(r => num(r.stft) && num(r.ltft) ? r.stft + r.ltft : null).filter(num);
-    return { stft: stat(rows, 'stft').avg, ltft: stat(rows, 'ltft').avg, total: avg(tot), rpm: stat(rows, 'rpm').avg, rpmSd: stat(rows, 'rpm').sd, o2: stat(rows, 'o2'), rear: stat(rows, 'rear'), n: rows.length };
-  };
-  const i = S1(idle.rows), h = S1(high.rows);
+  const i = fuelStats(idle.rows), h = fuelStats(high.rows);
   const tips = [];
   let level = 'ok', title, text;
   const iT = i.total, hT = h.total, hOk = h.n >= 5;
@@ -938,6 +955,9 @@ function analyzeFuel(idle, high) {
     text = `Correção total de ${sgn(iT)}% na lenta${hOk ? ` e ${sgn(hT)}% a 2500 rpm` : ''} (normal: entre −10% e +10%). Ar falso e falta de combustível ficam pouco prováveis.`;
     tips.push('Se há falha de ignição, o foco passa a ser bobina e vela: rode “Falhas por cilindro” e “Troca de bobina”.', 'Com mistura boa e marcha lenta ruim, o Valvetronic (motor ou sensor do eixo excêntrico) ou a compressão entram na lista. Para o Valvetronic é preciso BimmerLink ou ISTA.');
   } else { level = 'warn'; title = 'Não consegui ler as correções de combustível'; text = 'A central não respondeu às correções (STFT/LTFT). Veja o registro na aba Conexão.'; }
+  if (num(i.total) && Math.abs(i.total) > 10) tips.unshift('Antes de trocar peças, confirme com o “Teste das sondas” (motor quente): ele mostra se a mistura está errada de verdade ou se é a sonda lendo errado.' + (i.total < 0 ? ' Depois, o “Teste do cânister”.' : ''));
+  if (num(i.closed) && i.closed < 0.5) tips.unshift(`A central passou a maior parte do teste em “${FUEL_STATUS[i.fsMode] || 'malha aberta'}”, sem usar a sonda. Nessa situação a correção longa é um valor antigo guardado e não diz muito sobre a mistura de agora.`);
+  else if (stftStuck(i) && (!hOk || stftStuck(h))) tips.unshift(`A correção curta ficou parada em ${sgn(i.stft)}% o teste inteiro. Com a central usando a sonda ela oscila o tempo todo. Pode ser malha aberta (central sem usar a sonda) ou a central não informando esse valor pelo OBD genérico; o “Teste das sondas” separa os dois casos.`);
   if (i.rpmSd > 35) tips.push(`Marcha lenta irregular durante o teste (±${fmt(i.rpmSd, 0)} rpm).`);
   if (i.o2.n && idle.o2 && PID[idle.o2].u === 'λ' && Math.abs(i.o2.avg - 1) > 0.04) tips.push(`Lambda dianteira média em lenta ${fmt(i.o2.avg, 3)} (o esperado é perto de 1,000).`);
   if (i.rear.n > 8 && i.rear.sd > 0.15) tips.push(`A sonda traseira oscila muito (±${fmt(i.rear.sd, 2)} V). Com o catalisador bom ela fica estável; pode indicar catalisador fraco.`);
@@ -978,8 +998,308 @@ function fuelHTML(r) {
       <tr><td><b>Correção total</b></td><td><b>${sgn(r.idle.total)}% · ${sgn(r.high.total)}%</b></td></tr>
       ${r.o2pid ? `<tr><td>Sonda dianteira (${esc(o2u)})</td><td>${fmt(r.idle.o2.avg, o2d)} · ${fmt(r.high.o2.avg, o2d)}</td></tr>` : ''}
       ${r.idle.rear.n ? `<tr><td>Sonda traseira (V)</td><td>${fmt(r.idle.rear.avg, 2)} · ${fmt(r.high.rear.avg, 2)}</td></tr>` : ''}
+      ${num(r.idle.closed) ? `<tr><td>Central usando a sonda</td><td>${fmt(r.idle.closed * 100, 0)}% · ${num(r.high.closed) ? fmt(r.high.closed * 100, 0) + '%' : '—'}</td></tr>` : ''}
       ${num(r.ect) ? `<tr><td>Temp. do motor no início</td><td>${fmt(r.ect, 0)} °C</td></tr>` : ''}
     </table>`;
+}
+
+/* ---------- Espera o motor esquentar ---------- */
+async function warmWait(target = 80) {
+  if (!has(0x05)) return null;
+  let ect = await readPid(0x05), go = false;
+  if (num(ect) && ect >= target) return ect;
+  rBody(`<h3 style="margin-top:0">Esperando o motor esquentar</h3>
+    <p>Com o motor frio a central ainda não usa a sonda e o resultado não vale. Deixe em marcha lenta (leva uns 10 a 15 minutos). O teste continua sozinho quando passar de ${target} °C.</p>
+    <div class="big" id="wwT">${fmt(ect, 0)}</div><p class="muted small" style="text-align:center;margin-top:0">°C · meta ${target} °C</p>
+    <button class="btn secondary" id="bWarmSkip">Continuar mesmo assim</button>`);
+  $('#bWarmSkip').onclick = () => { go = true; };
+  for (;;) {
+    checkCancel();
+    if (go || (num(ect) && ect >= target)) return ect;
+    await sleep(1500);
+    ect = await readPid(0x05);
+    const el = $('#wwT'); if (el) el.textContent = fmt(ect, 0);
+  }
+}
+const tl = (n, id) => `<div class="tile"><div class="n">${n}</div><div class="v" id="${id}">—</div></div>`;
+const setV = (id, p, v) => { const el = document.getElementById(id); if (!el) return; el.className = 'v' + (PID[p]?.txt ? ' t' : ''); el.innerHTML = num(v) ? `${esc(pidText(p, v))}${PID[p].u && !PID[p].txt ? `<small>${esc(PID[p].u)}</small>` : ''}` : '—'; };
+
+/* ---------- Teste das sondas (motor quente) ---------- */
+async function o2Idle(o2, rear, secs) {
+  const pids = [0x0C, 0x03, 0x06, 0x07, o2, rear, 0x10, 0x44].filter(p => p && has(p));
+  rBody(`<h3 style="margin-top:0">Fase 1 de 2: marcha lenta</h3><p>Não encoste no acelerador.</p>
+    <div class="tiles">${tl('Controle da mistura', 'oiFs')}${tl('Medidor de ar', 'oiM')}${tl('Correção curta', 'oiS')}${tl('Correção longa', 'oiL')}${tl('Sonda dianteira', 'oiF')}${tl('Sonda traseira', 'oiR')}</div>
+    <div class="bar"><i id="oiBar"></i></div><p class="muted small" id="oiLeft"></p>`);
+  const rows = [], t0 = Date.now();
+  while ((Date.now() - t0) / 1000 < secs) {
+    checkCancel();
+    const r = { t: Date.now() };
+    for (const p of pids) { checkCancel(); r[p] = await readPid(p); }
+    rows.push(r);
+    setV('oiFs', 0x03, r[0x03]); setV('oiM', 0x10, r[0x10]); setV('oiS', 0x06, r[0x06]); setV('oiL', 0x07, r[0x07]);
+    if (o2) setV('oiF', o2, r[o2]); if (rear) setV('oiR', rear, r[rear]);
+    const el = (Date.now() - t0) / 1000;
+    $('#oiBar').style.width = Math.min(100, 100 * el / secs) + '%';
+    $('#oiLeft').textContent = 'Faltam ' + Math.max(0, Math.ceil(secs - el)) + ' s';
+  }
+  return rows;
+}
+async function o2Snap(o2, rear) {
+  rBody(`<h3 style="margin-top:0">Fase 2 de 2: aceleradas</h3>
+    <p>Faça <b>3 aceleradas rápidas</b> até uns 3000 rpm e <b>solte o pedal de uma vez</b>. Espere uns 5 segundos entre uma e outra.</p>
+    <div class="big" id="osRpm">—</div><p class="muted small" style="text-align:center;margin-top:0">rpm · aceleradas: <b id="osN">0</b> de 3</p>
+    <div class="tiles">${tl('Sonda dianteira', 'osF')}${tl('Sonda traseira', 'osR')}</div>
+    <div class="bar"><i id="osBar"></i></div><p class="muted small" id="osLeft">Pode acelerar.</p>`);
+  const pids = [0x0C, o2, rear].filter(p => p && has(p));
+  const rows = [], t0 = Date.now(), maxS = FAST ? 40 : 75;
+  let n = 0, armed = true, lastSnap = 0, demoT = null;
+  if (S.demo) { const tr = S.tr; let k = 0; demoT = setInterval(() => { tr.targetRpm = k++ % 12 < 3 ? 3000 : 790; }, 500); }
+  try {
+    for (;;) {
+      checkCancel();
+      const r = { t: Date.now() };
+      for (const p of pids) r[p] = await readPid(p);
+      rows.push(r);
+      const rpm = r[0x0C];
+      if (num(rpm)) { if (armed && rpm > 2200) { n++; armed = false; lastSnap = Date.now(); } if (rpm < 1300) armed = true; }
+      $('#osRpm').textContent = fmt(rpm, 0); $('#osN').textContent = Math.min(n, 3);
+      if (o2) setV('osF', o2, r[o2]); if (rear) setV('osR', rear, r[rear]);
+      $('#osBar').style.width = Math.min(100, 100 * n / 3) + '%';
+      const el = (Date.now() - t0) / 1000;
+      $('#osLeft').textContent = n >= 3 ? 'Pronto. Medindo a volta para a lenta…' : `Pode acelerar. (Encerra sozinho em ${Math.max(0, Math.ceil(maxS - el))} s)`;
+      if (n >= 3 && Date.now() - lastSnap > (FAST ? 3000 : 6000)) break;
+      if (el > maxS) break;
+    }
+  } finally { if (demoT) clearInterval(demoT); if (S.demo && S.tr) S.tr.targetRpm = 790; }
+  return { rows, n };
+}
+function analyzeO2(rows, snap, o2, rear) {
+  const col = (rs, p) => p ? rs.map(r => r[p]).filter(num) : [];
+  const cross = (a, mid) => { let c = 0; for (let i = 1; i < a.length; i++) if ((a[i - 1] - mid) * (a[i] - mid) < 0) c++; return c; };
+  const wide = !!o2 && PID[o2].u === 'λ';
+  const fs = col(rows, 0x03), st = col(rows, 0x06), lt = col(rows, 0x07), fr = col(rows, o2), re = col(rows, rear), maf = col(rows, 0x10), cmd = col(rows, 0x44);
+  const I = {
+    n: rows.length, closed: fs.length ? fs.filter(v => v === 2).length / fs.length : null, fsMode: modeOf(fs),
+    stft: avg(st), stftSd: sd(st), stftN: st.length, ltft: avg(lt),
+    front: avg(fr), frontSd: sd(fr), frontMin: fr.length ? Math.min(...fr) : NaN, frontMax: fr.length ? Math.max(...fr) : NaN, frontX: cross(fr, 0.45),
+    rear: avg(re), rearSd: sd(re), rearX: cross(re, 0.45), maf: avg(maf), cmd: avg(cmd),
+  };
+  const sr = snap.rows, sf = col(sr, o2), sre = col(sr, rear);
+  const isLean = v => wide ? v > 1.2 : v < 0.2, isRich = v => wide ? v < 0.97 : v > 0.7;
+  // tempo entre soltar o pedal (última leitura acima de 2000 rpm) e a sonda mostrar o corte de combustível
+  const delays = [];
+  if (o2) {
+    let peak = -1, armed = true;
+    for (let i = 0; i < sr.length; i++) {
+      const rpm = sr[i][0x0C]; if (!num(rpm)) continue;
+      if (rpm < 1300) armed = true;
+      if (armed && rpm > 2000 && (peak < 0 || rpm >= sr[peak][0x0C])) peak = i;
+      else if (peak >= 0 && rpm < sr[peak][0x0C] - 200) { // soltou o pedal
+        const j = sr.findIndex((r, k) => k >= peak && num(r[o2]) && isLean(r[o2]));
+        if (j >= 0 && sr[j].t - sr[peak].t < 6000) delays.push((sr[j].t - sr[peak].t) / 1000);
+        peak = -1; armed = false;
+      }
+    }
+  }
+  const Sn = { n: snap.n, fMin: sf.length ? Math.min(...sf) : NaN, fMax: sf.length ? Math.max(...sf) : NaN, rMin: sre.length ? Math.min(...sre) : NaN,
+    sawRich: sf.some(isRich), sawLean: sf.some(isLean), delay: delays.length ? avg(delays) : NaN };
+  const F = [], add = (lv, t, x) => F.push({ lv, t, x });
+  const o2d = wide ? 3 : 2, o2u = wide ? 'λ' : 'V', fv = v => `${fmt(v, o2d)} ${o2u}`;
+  const sensorOk = !!o2 && Sn.n > 0 && Sn.sawLean && Sn.sawRich && !(Sn.delay > 1.5);
+
+  // 1. A central está usando a sonda?
+  if (num(I.closed)) {
+    if (I.closed >= 0.8) add('ok', 'A central está usando a sonda (malha fechada)', `Em ${fmt(I.closed * 100, 0)}% das leituras.`);
+    else if (I.fsMode === 8 || I.fsMode === 16) add('bad', 'A central desistiu de usar a sonda (malha aberta por falha)', 'Ela está trabalhando “às cegas”, e a correção longa fica parada num valor antigo. Causa mais comum: sonda dianteira, aquecimento da sonda, conector ou chicote. Confira o conector da sonda e leia os códigos de novo.');
+    else if (I.fsMode === 1) add('warn', 'A central ainda não está usando a sonda (motor frio)', 'Repita com o motor mais quente; o resultado da mistura só vale em malha fechada.');
+    else add('warn', `A central usou a sonda só em ${fmt(I.closed * 100, 0)}% do tempo`, `Na maior parte do teste ficou em “${FUEL_STATUS[I.fsMode] || 'outro modo'}”. Repita parado, sem encostar no acelerador.`);
+  } else add('warn', 'O carro não informa se está usando a sonda', 'Sem esse dado, o app deduz pelo comportamento das sondas e das correções.');
+
+  // 2. Correção curta parada
+  if (I.stftN >= 5 && Math.abs(I.stft) < 0.5 && I.stftSd < 0.3) {
+    if (num(I.closed) && I.closed >= 0.8) add('warn', 'Correção curta parada em 0%, mesmo com a central usando a sonda', 'Algumas centrais BMW não informam esse valor direito pelo OBD genérico. Nesse caso, olhe a correção longa e a sonda, e não a curta.');
+    else add('warn', `Correção curta parada em ${sgn(I.stft)}%`, 'Com a central usando a sonda ela oscila o tempo todo. Parada assim indica que a central não está corrigindo agora, e a correção longa é um valor antigo.');
+  }
+
+  // 3. Sonda dianteira
+  if (!o2) add('warn', 'O carro não informa a sonda dianteira pelo OBD genérico', 'Para ver a sonda, use BimmerLink, Deep OBD ou ISTA.');
+  else if (!Sn.n) add('warn', 'Não detectei as aceleradas', 'A rotação não passou de 2200 rpm. Repita acelerando um pouco mais.');
+  else if (!Sn.sawLean && !Sn.sawRich) add('bad', 'A sonda dianteira não responde', `Acelerando e soltando, a leitura deveria ir para rico e depois para pobre (corte de combustível), mas ficou entre ${fv(Sn.fMin)} e ${fv(Sn.fMax)}. Suspeitos: sonda dianteira, aquecimento dela (fusível ou relé), conector ou chicote.`);
+  else if (!Sn.sawLean) add('bad', 'A sonda dianteira não mostrou o corte de combustível', `Ao soltar o pedal a central corta a injeção e a sonda deveria ir para pobre (${wide ? 'λ acima de 1,2' : 'abaixo de 0,2 V'}). Chegou só a ${fv(wide ? Sn.fMax : Sn.fMin)}. Sonda presa em rico, contaminada ou com conector trocado.`);
+  else if (Sn.delay > 1.5) add('warn', `Sonda dianteira lenta (${fmt(Sn.delay, 1)} s para responder)`, 'Uma sonda boa responde em menos de 1 segundo. Sonda lenta, velha ou contaminada (óleo, aditivo) faz a central errar a mistura.');
+  else if (!Sn.sawRich) add('warn', 'A sonda dianteira não mostrou mistura rica ao acelerar', `Mostrou o corte de combustível normalmente${num(Sn.delay) ? ` (${fmt(Sn.delay, 1)} s)` : ''}, mas não foi para rico ao acelerar. Pode ser acelerada curta demais; repita com aceleradas mais fortes.`);
+  else add('ok', `Sonda dianteira respondendo${num(Sn.delay) ? ` (${fmt(Sn.delay, 1)} s)` : ''}`, `Foi de ${fv(Sn.fMin)} a ${fv(Sn.fMax)} nas aceleradas.`);
+
+  // 4. O que a sonda dianteira mostra parada na lenta
+  if (o2 && fr.length >= 5) {
+    if (wide) {
+      const tgt = num(I.cmd) ? I.cmd : 1;
+      if (I.front < tgt - 0.04) add('warn', `Sonda dianteira lendo rico na lenta (λ ${fmt(I.front, 3)})`, 'Mesmo depois da correção a mistura está rica: a central não está conseguindo tirar combustível suficiente, ou a sonda está desviada.');
+      else if (I.front > tgt + 0.04) add('warn', `Sonda dianteira lendo pobre na lenta (λ ${fmt(I.front, 3)})`, 'Mistura pobre ou sonda desviada.');
+    } else if (num(I.closed) ? I.closed >= 0.8 : true) {
+      if (I.frontX < 3 && I.frontSd < 0.1) {
+        if (I.front > 0.6) add('bad', `Sonda dianteira parada em rico (${fmt(I.front, 2)} V)`, 'Em malha fechada ela deveria oscilar entre 0,1 e 0,9 V várias vezes. Parada em rico: mistura rica de verdade ou sonda presa.');
+        else if (I.front < 0.3) add('bad', `Sonda dianteira parada em pobre (${fmt(I.front, 2)} V)`, 'Em malha fechada ela deveria oscilar entre 0,1 e 0,9 V várias vezes. Parada em pobre: ar falso, vazamento no escapamento antes da sonda ou sonda ruim.');
+      }
+    }
+  }
+
+  // 5. Sonda traseira
+  if (rear && re.length >= 5) {
+    const rearDead = Sn.n && num(Sn.rMin) && Sn.rMin > 0.3;
+    if (rearDead) add('warn', 'A sonda traseira não reagiu ao corte de combustível', `O menor valor foi ${fmt(Sn.rMin, 2)} V; ao soltar o pedal ela deveria cair para perto de 0,1 V. Sonda traseira fraca, aquecimento dela ou chicote.`);
+    if (I.rearSd > 0.15 && I.rearX >= 6) add('warn', 'Sonda traseira oscilando como uma dianteira', `Variação de ±${fmt(I.rearSd, 2)} V na lenta. Com o catalisador bom ela fica quase parada (0,5 a 0,8 V). Oscilando assim: catalisador fraco${(S.scan?.pending || []).concat(S.scan?.stored || []).includes('P0040') ? ' ou, como há o código P0040, conectores das sondas trocados' : ''}.`);
+    else if (!rearDead && num(I.rear) && I.rear >= 0.45 && I.rear <= 0.85) add('ok', `Sonda traseira estável (${fmt(I.rear, 2)} V)`, 'Normal para catalisador bom.');
+  }
+
+  // 6. Medidor de massa de ar em lenta
+  if (maf.length >= 3) {
+    if (I.maf > 5) add('warn', `Medidor de ar lendo alto na lenta (${fmt(I.maf, 1)} g/s)`, 'No N46 2.0 em marcha lenta quente o normal fica por volta de 2 a 4,5 g/s (A/C desligado). Lendo a mais, a central injeta combustível demais e depois tira pela correção, o que bate com correção longa negativa. Limpe o medidor com spray próprio para MAF e teste de novo.');
+    else if (I.maf < 1.8) add('warn', `Medidor de ar lendo baixo na lenta (${fmt(I.maf, 1)} g/s)`, 'No N46 2.0 em marcha lenta quente o normal fica por volta de 2 a 4,5 g/s. Lendo menos, a mistura tende a pobre. Medidor sujo ou ar entrando depois dele.');
+    else add('ok', `Medidor de ar normal na lenta (${fmt(I.maf, 1)} g/s)`, 'Dentro da faixa esperada para o N46 (2 a 4,5 g/s).');
+  }
+
+  // 7. Conclusão sobre a mistura
+  if (num(I.ltft) && Math.abs(I.ltft) > 10) {
+    const rich = I.ltft < 0, closedOk = num(I.closed) ? I.closed >= 0.8 : sensorOk;
+    if (sensorOk && closedOk) add('bad', rich ? `Mistura rica de verdade (correção longa ${sgn(I.ltft)}%)` : `Mistura pobre de verdade (correção longa ${sgn(I.ltft)}%)`,
+      rich ? 'A sonda funciona e a central está tirando combustível de verdade, então sobra combustível. Ordem: 1) “Teste do cânister”; 2) cheirar a vareta do óleo (cheiro de gasolina = trocar o óleo e procurar bico gotejando); 3) medidor de ar; 4) bicos injetores numa oficina de injeção.'
+           : 'A sonda funciona e a central está colocando combustível a mais. Rode o “Teste de mistura” (lenta × 2500 rpm) para separar ar falso de falta de combustível.');
+    else add('warn', `Correção longa de ${sgn(I.ltft)}% ainda não confirmada`, 'Como a sonda ou o controle da mistura não estão normais, esse número pode estar errado. Resolva a sonda primeiro; depois apague o aprendizado (apagar códigos) e rode de novo.');
+  }
+
+  const worst = F.find(f => f.lv === 'bad') || F.find(f => f.lv === 'warn');
+  const level = F.some(f => f.lv === 'bad') ? 'bad' : F.some(f => f.lv === 'warn') ? 'warn' : 'ok';
+  const verdict = { level, title: worst ? worst.t : 'Sondas, controle da mistura e medidor de ar normais', text: worst ? worst.x : 'Tudo o que este teste mede está normal.', findings: F };
+  return { idle: I, snap: Sn, o2pid: o2, rearPid: rear, verdict };
+}
+function o2HTML(r) {
+  const v = r.verdict, I = r.idle, Sn = r.snap, wide = r.o2pid && PID[r.o2pid].u === 'λ', o2d = wide ? 3 : 2, u = wide ? ' λ' : ' V';
+  const lvTxt = { ok: 'ok', warn: 'atenção', bad: 'problema' };
+  return `<div class="verdict ${v.level}"><strong>${esc(v.title)}</strong>${esc(v.text)}</div>
+    <ul class="tips">${v.findings.map(f => `<li><span class="tag ${f.lv}" style="margin:0 6px 0 0">${lvTxt[f.lv]}</span><b>${esc(f.t)}.</b> ${f.lv === 'ok' ? '' : esc(f.x)}</li>`).join('')}</ul>
+    <table class="kv">
+      ${num(I.closed) ? `<tr><td>Central usando a sonda</td><td>${fmt(I.closed * 100, 0)}%</td></tr>` : ''}
+      <tr><td>Correção curta (lenta)</td><td>${sgn(I.stft)}% ±${fmt(I.stftSd, 1)}</td></tr>
+      <tr><td>Correção longa (lenta)</td><td>${sgn(I.ltft)}%</td></tr>
+      ${r.o2pid ? `<tr><td>Sonda dianteira na lenta</td><td>${fmt(I.front, o2d)}${u} (${fmt(I.frontMin, o2d)} a ${fmt(I.frontMax, o2d)})</td></tr>
+        <tr><td>Sonda dianteira nas aceleradas</td><td>${fmt(Sn.fMin, o2d)} a ${fmt(Sn.fMax, o2d)}${u}</td></tr>
+        <tr><td>Tempo de resposta</td><td>${num(Sn.delay) ? fmt(Sn.delay, 1) + ' s' : '—'}</td></tr>` : ''}
+      ${num(I.cmd) ? `<tr><td>Lambda pedido pela central</td><td>${fmt(I.cmd, 3)}</td></tr>` : ''}
+      ${r.rearPid ? `<tr><td>Sonda traseira na lenta</td><td>${fmt(I.rear, 2)} V ±${fmt(I.rearSd, 2)}</td></tr><tr><td>Sonda traseira, menor valor</td><td>${fmt(Sn.rMin, 2)} V</td></tr>` : ''}
+      ${num(I.maf) ? `<tr><td>Medidor de ar na lenta</td><td>${fmt(I.maf, 1)} g/s</td></tr>` : ''}
+      <tr><td>Aceleradas detectadas</td><td>${Sn.n}</td></tr>
+      ${num(r.ect) ? `<tr><td>Temp. do motor</td><td>${fmt(r.ect, 0)} °C</td></tr>` : ''}
+    </table>
+    ${r.miss?.length ? `<p class="muted small">O carro não informa: ${esc(r.miss.join(', '))}.</p>` : ''}`;
+}
+async function testO2() {
+  if (!requireConn()) return;
+  stopLive(); runnerOpen('Teste das sondas');
+  try {
+    const o2 = frontO2(), rear = has(0x15) ? 0x15 : null;
+    const miss = [[0x03, 'controle da mistura (malha)'], [0x06, 'correção curta'], [0x07, 'correção longa'], [0x10, 'medidor de ar'], [0x05, 'temperatura do motor']].filter(([p]) => !has(p)).map(x => x[1]);
+    if (!o2) miss.unshift('sonda dianteira'); if (!rear) miss.push('sonda traseira');
+    rBody(`<p>Confere se a central está <b>usando a sonda</b>, se as duas sondas <b>respondem</b> e se o <b>medidor de ar</b> lê certo. Assim dá para saber se a mistura está errada de verdade ou se é a sonda lendo errado.</p>
+      <ol class="steps"><li>Motor ligado e <b>quente</b>. O app espera passar de 80 °C.</li><li>Câmbio em P ou ponto morto, freio de mão puxado, A/C e faróis desligados.</li>
+      <li>Fase 1: ${T(40)} s parado em marcha lenta. Fase 2: <b>3 aceleradas rápidas</b> até uns 3000 rpm, soltando o pedal de uma vez.</li></ol>
+      ${miss.length ? `<div class="note">Este carro não informa pelo OBD genérico: <b>${esc(miss.join(', '))}</b>. O teste usa o que tiver.</div>` : ''}
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    await ensureEngine();
+    const ect = await warmWait(80);
+    if (S.demo) S.tr.targetRpm = 790;
+    const idle = await o2Idle(o2, rear, T(40));
+    const snap = await o2Snap(o2, rear);
+    const res = analyzeO2(idle, snap, o2, rear);
+    Object.assign(res, { when: new Date().toISOString(), ect, demo: S.demo, miss });
+    S.tests.o2 = res; save();
+    rBody('<p><b>Pode soltar o acelerador.</b></p>' + o2HTML(res) + '<button class="btn" id="bDone">Fechar</button>');
+    $('#rClose').textContent = 'Fechar';
+    await waitBtn('bDone').catch(() => {});
+    runnerClose(); render();
+  } catch (e) { if (S.demo && S.tr) S.tr.targetRpm = 790; runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+}
+
+/* ---------- Teste do cânister (válvula de purga) ---------- */
+function analyzePurge(a, b) {
+  const A = fuelStats(a.rows), B = fuelStats(b.rows), d = B.total - A.total;
+  let level, title, text;
+  if (!num(A.total) || !num(B.total)) { level = 'warn'; title = 'Não consegui ler as correções'; text = 'A central não respondeu às correções de combustível. Veja o registro na aba Conexão.'; }
+  else if (stftStuck(A) && stftStuck(B)) { level = 'warn'; title = 'Inconclusivo: a correção curta não se mexe'; text = `Este teste depende da correção curta reagir quando o vapor do cânister para de entrar, e ela ficou parada (${sgn(A.stft)}% → ${sgn(B.stft)}%). Rode primeiro o “Teste das sondas” para ver se a central está usando a sonda.`; }
+  else if (d >= 6) { level = 'bad'; title = 'O cânister está enriquecendo a mistura'; text = `Com a mangueira estrangulada, a correção total foi de ${sgn(A.total)}% para ${sgn(B.total)}%: a central parou de tirar combustível. Vapor de gasolina está entrando pela purga em marcha lenta, e a suspeita nº 1 é a válvula de purga travada aberta. Para confirmar, com o motor desligado e a válvula fora: sopre por ela. Sem energia ela deve estar fechada (o ar não passa).`; }
+  else if (d >= 3) { level = 'warn'; title = `Efeito pequeno do cânister (${sgn(d)} pontos)`; text = 'Pode ser a purga normal (a central abre a válvula de vez em quando). Repita mais tarde; se der o mesmo ou mais, troque a válvula de purga.'; }
+  else { level = 'ok'; title = 'O cânister não é a causa'; text = `A correção quase não mudou (${sgn(A.total)}% → ${sgn(B.total)}%).` + (A.total < -5 ? ' Próximos suspeitos de mistura rica: medidor de ar, óleo com gasolina (cheire a vareta) e bico gotejando.' : ''); }
+  return { a: A, b: B, d, verdict: { level, title, text } };
+}
+function purgeHTML(r) {
+  const v = r.verdict;
+  return `<div class="verdict ${v.level}"><strong>${esc(v.title)}</strong>${esc(v.text)}</div>
+    <table class="kv"><tr><td></td><td><b>Normal</b> · <b>Estrangulada</b></td></tr>
+      <tr><td>Correção curta</td><td>${sgn(r.a.stft)}% · ${sgn(r.b.stft)}%</td></tr>
+      <tr><td>Correção longa</td><td>${sgn(r.a.ltft)}% · ${sgn(r.b.ltft)}%</td></tr>
+      <tr><td><b>Correção total</b></td><td><b>${sgn(r.a.total)}% · ${sgn(r.b.total)}%</b></td></tr>
+      ${num(r.ect) ? `<tr><td>Temp. do motor</td><td>${fmt(r.ect, 0)} °C</td></tr>` : ''}</table>
+    <p class="muted small">Se a mistura fica mais pobre (a correção sobe) quando o vapor do cânister é cortado, é ele que está sobrando combustível.</p>`;
+}
+async function testPurge() {
+  if (!requireConn()) return;
+  stopLive(); runnerOpen('Teste do cânister');
+  try {
+    rBody(`<p>Descobre se a <b>válvula de purga do cânister</b> está deixando vapor de gasolina entrar no motor o tempo todo. Travada aberta, ela deixa a mistura rica, principalmente na marcha lenta.</p>
+      <ol class="steps"><li>Motor <b>quente</b>, em marcha lenta, câmbio em P ou ponto morto, freio de mão puxado, A/C desligado.</li>
+      <li>Ache a válvula de purga antes de começar: é uma válvula pequena de plástico com um conector elétrico e duas mangueiras; uma vem do cânister e a outra vai para o coletor de admissão. Se não tiver certeza de qual é, peça para alguém mostrar.</li>
+      <li>Tenha à mão um alicate de pressão com um pano em volta, para não cortar a mangueira.</li></ol>
+      <p class="muted small">Fase 1: ${T(40)} s normal. Fase 2: ${T(40)} s com a mangueira estrangulada.</p>
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    await ensureEngine(); const ect = await warmWait(80);
+    if (S.demo) S.tr.targetRpm = 790;
+    const a = await sampleWindow({ title: 'Fase 1 de 2: normal', instr: 'Não mexa em nada.', secs: T(40) });
+    rBody(`<h3 style="margin-top:0">Estrangule a mangueira</h3>
+      <p>Com o motor ligado, aperte com o alicate de pressão a mangueira <b>entre a válvula de purga e o coletor</b>. Se preferir, solte essa mangueira da válvula e tampe a ponta que vai para o coletor.</p>
+      <p class="muted small">Mantenha mãos e roupas longe da correia e do ventilador. Não encoste no escapamento.</p>
+      <button class="btn" id="bClamp">Estrangulei</button>`);
+    await waitBtn('bClamp');
+    const b = await sampleWindow({ title: 'Fase 2 de 2: mangueira estrangulada', instr: 'Deixe o alicate no lugar.', secs: T(40) });
+    const res = analyzePurge(a, b);
+    Object.assign(res, { when: new Date().toISOString(), ect, demo: S.demo });
+    S.tests.purge = res; save();
+    rBody('<p><b>Pode tirar o alicate</b> (ou recolocar a mangueira) e conferir se ficou bem encaixada.</p>' + purgeHTML(res) + '<button class="btn" id="bDone">Fechar</button>');
+    $('#rClose').textContent = 'Fechar';
+    await waitBtn('bDone').catch(() => {});
+    runnerClose(); render();
+  } catch (e) { runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+}
+
+/* ---------- Plano guiado: mistura e sondas ---------- */
+const MIX_CODES = /^P004[01]$|^P003\d$|^P01[3-6]\d$|^P017[0-5]$|^P21[7-9]\d$|^P227\d$|^P04[45]\d$/;
+function mixRelevant() {
+  const sc = S.scan, all = [...(sc?.stored || []), ...(sc?.pending || []), ...(sc?.permanent || [])];
+  const f = S.tests.fuel?.verdict;
+  return all.some(c => MIX_CODES.test(c)) || (f && f.level !== 'ok' && /Mistura/.test(f.title)) || !!S.tests.o2 || !!S.tests.purge;
+}
+function renderMixPlan(dis) {
+  const t = S.tests, mon = S.scan?.status?.mons?.find(m => m.n === 'Sondas lambda');
+  const steps = [
+    { id: 'o2', title: 'Teste das sondas (motor quente)', desc: 'Confere se a central usa a sonda, se as duas sondas respondem nas aceleradas e se o medidor de ar está normal. Diz se a mistura errada é real ou leitura errada da sonda.', btn: 'Rodar teste das sondas', res: t.o2?.verdict },
+    { id: 'fuel', title: 'Teste de mistura (lenta × 2500 rpm)', desc: 'Mostra se a correção muda com a rotação. Ajuda a separar ar falso, combustível e medidor de ar.', btn: 'Rodar teste de mistura', res: t.fuel?.verdict },
+    { id: 'purge', title: 'Teste do cânister', desc: 'Para mistura rica: estrangula a mangueira da válvula de purga e vê se a mistura melhora. Precisa de um alicate de pressão.', btn: 'Rodar teste do cânister', res: t.purge?.verdict },
+    { id: 'recheck', title: 'Ler os códigos de novo depois de 2 ou 3 dias', info: true, desc: 'Depois de alguns trajetos a central termina os autotestes das sondas e do catalisador, e confirma ou descarta códigos pendentes como o P0040. Use “Ler de novo” na aba Diagnóstico.',
+      res: mon ? (mon.ok ? { level: 'ok', title: 'Autoteste das sondas concluído' } : { level: 'warn', title: 'Autoteste das sondas ainda incompleto na última leitura' }) : null },
+  ];
+  const next = steps.findIndex(s => !s.res && !s.info);
+  let h = `<div class="card"><h2>Plano guiado: mistura e sondas</h2>
+    <p class="small muted">Para correção de combustível alta ou código de sonda. Siga na ordem; cada teste diz o que fazer em seguida.</p>
+    ${next >= 0 ? `<div class="note" style="margin:10px 0 0"><b>Faça agora:</b> ${esc(steps[next].title.toLowerCase())}.</div>` : ''}</div>`;
+  steps.forEach((s, i) => {
+    h += `<div class="card"><h2>${i + 1}. ${esc(s.title)} <span class="tag ${s.res ? s.res.level : ''}">${s.res ? (s.info ? 'visto' : 'feito') : 'pendente'}</span></h2>`;
+    if (s.res) h += `<div class="verdict ${s.res.level}"><strong>${esc(s.res.title)}</strong>${esc(s.res.text || '')}</div>`;
+    h += `<details ${s.res ? '' : 'open'}><summary class="small">Como fazer</summary><p class="small">${esc(s.desc)}</p></details>`;
+    if (s.btn) h += `<button class="btn ${s.res ? 'secondary' : ''}" data-mact="${s.id}" ${dis}>${esc(s.res ? s.btn.replace('Rodar', 'Repetir') : s.btn)}</button>`;
+    h += `</div>`;
+  });
+  return h;
 }
 
 /* ---------- Teste de contribuição (desligar bobina por bobina) ---------- */
@@ -1040,7 +1360,9 @@ function contribVerdict(r) {
   if (done.length < 2) return { level: 'warn', dead: [], title: 'Poucos cilindros medidos', text: 'Meça pelo menos dois cilindros para dar para comparar.' };
   const mx = Math.max(...done.map(x => contribScore(r, x)));
   if (mx < 30) return { level: 'warn', dead: [], title: 'Diferença pequena demais para concluir', text: 'A central compensou rápido, ou todos os cilindros estão parecidos. Repita olhando o motor: o cilindro em que nada muda é o que não queima.' };
+  const maxDrop = Math.max(...done.map(x => x.drop));
   const dead = done.filter(x => contribScore(r, x) < 0.35 * mx).map(x => x.c);
+  if (!dead.length && maxDrop < 40) return { level: 'warn', dead: [], title: 'Inconclusivo: a rotação quase não mudou', text: `Desligando cada cilindro, a rotação caiu no máximo ${fmt(maxDrop, 0)} rpm, o que fica dentro da própria oscilação da medição. No N46 o Valvetronic compensa rápido a perda de um cilindro, então só esse número não separa cilindro bom de ruim. Repita olhando o motor: o cilindro em que o motor NÃO passa a tremer é o suspeito. Para confirmar, use “Falhas por cilindro” e a troca de bobinas.` };
   if (!dead.length) return { level: 'ok', dead, title: 'Todos os cilindros medidos estão trabalhando', text: 'Nenhum cilindro está morto agora. Se a falha vem e vai, repita com o motor frio ou na hora em que estiver trepidando.' };
   const pl = dead.length > 1;
   return { level: 'bad', dead, title: `${pl ? 'Cilindros' : 'Cilindro'} ${dead.join(' e ')} não ${pl ? 'estão' : 'está'} queimando`, text: `Soltar a bobina ${pl ? 'desses cilindros' : 'desse cilindro'} quase não muda nada: ${pl ? 'eles já estão parados' : 'ele já está parado'}. Isso confirma ONDE está o problema, mas não O QUE é. Pode ser bobina, vela, óleo no poço da vela, bico ou compressão. Os próximos passos do plano separam isso.` };
@@ -1215,6 +1537,12 @@ function buildReport() {
     if (sc.status?.mons?.length) L.push('Monitores: ' + sc.status.mons.map(m => `${m.n} ${m.ok ? 'OK' : 'incompleto'}`).join('; '));
     if (num(sc.milKm)) L.push('Km com luz acesa: ' + sc.milKm);
     if (num(sc.clearKm)) L.push('Km desde que os códigos foram apagados: ' + sc.clearKm);
+    if (sc.sup?.length) {
+      const sup = new Set(sc.sup), key = [[0x03, 'malha'], [0x05, 'temp. motor'], [0x06, 'correção curta'], [0x07, 'correção longa'], [0x10, 'medidor de ar'], [0x14, 'sonda dianteira (V)'], [0x24, 'sonda dianteira (λ)'], [0x34, 'sonda dianteira (λ, corrente)'], [0x15, 'sonda traseira'], [0x44, 'lambda pedido']];
+      const no = key.filter(([p]) => !sup.has(p) && !([0x14, 0x24, 0x34].includes(p) && [0x14, 0x24, 0x34].some(x => sup.has(x)))).map(x => x[1]);
+      L.push('Sensores de mistura informados: ' + (key.filter(([p]) => sup.has(p)).map(x => x[1]).join(', ') || 'nenhum') + (no.length ? ' | não informados: ' + no.join(', ') : ''));
+      L.push('PIDs suportados: ' + sc.sup.map(hex2).join(' '));
+    }
     L.push('');
   }
   t.misfire.slice(0, 3).forEach(r => {
@@ -1230,8 +1558,28 @@ function buildReport() {
     L.push(`Lenta:    ${fmt(r.idle.rpm, 0)} rpm | STFT ${sgn(r.idle.stft)}% | LTFT ${sgn(r.idle.ltft)}% | total ${sgn(r.idle.total)}%${r.o2pid ? ' | sonda ' + fmt(r.idle.o2.avg, 3) + ' ' + PID[r.o2pid].u : ''}`);
     L.push(`2500 rpm: ${fmt(r.high.rpm, 0)} rpm | STFT ${sgn(r.high.stft)}% | LTFT ${sgn(r.high.ltft)}% | total ${sgn(r.high.total)}%${r.o2pid ? ' | sonda ' + fmt(r.high.o2.avg, 3) + ' ' + PID[r.o2pid].u : ''}`);
     if (num(r.ect)) L.push('Temp. motor no início: ' + fmt(r.ect, 0) + ' °C');
+    if (num(r.idle.closed)) L.push(`Central usando a sonda: ${fmt(r.idle.closed * 100, 0)}% na lenta${num(r.high.closed) ? ', ' + fmt(r.high.closed * 100, 0) + '% a 2500 rpm' : ''}`);
     L.push('Resultado: ' + r.verdict.title + '. ' + r.verdict.text);
     r.verdict.tips.forEach(x => L.push('  - ' + x));
+    L.push('');
+  }
+  if (t.o2) {
+    const r = t.o2, I = r.idle, Sn = r.snap, wide = r.o2pid && PID[r.o2pid].u === 'λ', d = wide ? 3 : 2, u = wide ? ' λ' : ' V';
+    L.push(`== TESTE DAS SONDAS (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
+    L.push(`Malha fechada: ${num(I.closed) ? fmt(I.closed * 100, 0) + '%' : 'não informado'} | STFT ${sgn(I.stft)}% ±${fmt(I.stftSd, 1)} | LTFT ${sgn(I.ltft)}%${num(I.maf) ? ` | MAF ${fmt(I.maf, 1)} g/s` : ''}${num(r.ect) ? ` | motor ${fmt(r.ect, 0)} °C` : ''}`);
+    if (r.o2pid) L.push(`Sonda dianteira: lenta ${fmt(I.front, d)}${u} (${fmt(I.frontMin, d)} a ${fmt(I.frontMax, d)}) | aceleradas ${fmt(Sn.fMin, d)} a ${fmt(Sn.fMax, d)}${u} | resposta ${num(Sn.delay) ? fmt(Sn.delay, 1) + ' s' : '—'} | aceleradas: ${Sn.n}`);
+    if (r.rearPid) L.push(`Sonda traseira: lenta ${fmt(I.rear, 2)} V ±${fmt(I.rearSd, 2)} | menor valor ${fmt(Sn.rMin, 2)} V`);
+    if (r.miss?.length) L.push('Não informado pelo carro: ' + r.miss.join(', '));
+    L.push('Resultado: ' + r.verdict.title + '.');
+    r.verdict.findings.forEach(f => L.push(`  [${({ ok: 'ok', warn: 'atenção', bad: 'PROBLEMA' })[f.lv]}] ${f.t}${f.lv === 'ok' ? '' : ': ' + f.x}`));
+    L.push('');
+  }
+  if (t.purge) {
+    const r = t.purge;
+    L.push(`== TESTE DO CÂNISTER (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
+    L.push(`Normal:       STFT ${sgn(r.a.stft)}% | LTFT ${sgn(r.a.ltft)}% | total ${sgn(r.a.total)}%`);
+    L.push(`Estrangulada: STFT ${sgn(r.b.stft)}% | LTFT ${sgn(r.b.ltft)}% | total ${sgn(r.b.total)}%`);
+    L.push('Resultado: ' + r.verdict.title + '. ' + r.verdict.text);
     L.push('');
   }
   if (t.contrib) {
@@ -1338,6 +1686,7 @@ function nextSteps(all) {
   if (cyl.length) steps.push(`Falha de ignição no${cyl.length > 1 ? 's cilindros' : ' cilindro'} <b>${cyl.join(' e ')}</b>: siga o <b>Plano guiado</b> na aba Testes. Ele vai do teste mais barato ao mais caro e diz o que fazer em cada resultado.`);
   if (all.includes('P0300')) steps.push('Falhas em vários cilindros: rode o “Teste de mistura” para procurar uma causa comum (ar falso, combustível).');
   if (all.some(c => /^(P0171|P2187|P2177|P0172|P2188|P2178)$/.test(c))) steps.push('Código de mistura: rode o “Teste de mistura”. Ele separa entrada falsa de ar de falta de combustível.');
+  if (all.some(c => /^P004[01]$|^P003\d$|^P01[3-6]\d$|^P227\d$/.test(c))) steps.push('Código de sonda lambda: siga o <b>Plano guiado: mistura e sondas</b> na aba Testes, começando pelo “Teste das sondas” com o motor quente.');
   if (all.some(c => /^P001[0-7]$/.test(c))) steps.push('Código de VANOS: confira o nível e a idade do óleo antes de qualquer peça.');
   if (all.some(c => /^P035[1-8]$|^P020[1-8]$/.test(c))) steps.push('Problema elétrico em bobina ou bico: confira conectores e chicote do cilindro indicado.');
   if (all.some(c => /^P[13]/.test(c))) steps.push('Há códigos específicos da BMW: anote e pesquise “BMW N46 + código” ou leia com BimmerLink/ISTA.');
@@ -1356,7 +1705,7 @@ function renderLive() {
     <div class="legend"><span style="--c:#4b8dfa">Correção curta</span><span style="--c:#f2b632">Correção longa</span><span style="--c:#94a3b4">Rotação</span></div>
   </div>
   <div class="tiles">${pids.map(p => { const v = S.lastLive?.[p]; return `<div class="tile"><div class="n">${esc(PID[p].n)}</div><div class="v${PID[p].txt ? ' t' : ''}" id="lv${p}">${esc(pidText(p, v))}${num(v) && PID[p].u && !PID[p].txt ? `<small>${esc(PID[p].u)}</small>` : ''}</div></div>`; }).join('')}</div>
-  <div class="card" style="margin-top:14px"><p class="small muted">Referências no motor quente em marcha lenta: correção curta + longa entre −10% e +10%; rotação estável (±25 rpm); temperatura do motor 85–110 °C (o termostato da BMW varia de propósito); bateria 13,2–14,8 V com o motor ligado.</p>
+  <div class="card" style="margin-top:14px"><p class="small muted">Referências no motor quente em marcha lenta: correção curta + longa entre −10% e +10%; controle da mistura em “malha fechada”; sonda dianteira perto de λ 1,00 (ou oscilando entre 0,1 e 0,9 V, se for de tensão); sonda traseira quase parada entre 0,5 e 0,8 V; medidor de ar por volta de 2 a 4,5 g/s; rotação estável (±25 rpm); temperatura do motor 85–110 °C (o termostato da BMW varia de propósito); bateria 13,2–14,8 V com o motor ligado.</p>
     <button class="btn secondary" id="bCsv">Baixar gravação (.csv) – ${S.live.rows.length} linhas</button></div>`;
   $('#bLive').onclick = () => { if (S.live.on) stopLive(); else liveLoop(); };
   $('#bRec').onclick = () => { S.live.rec = !S.live.rec; if (S.live.rec) S.live.rows = []; renderLiveButtons(); };
@@ -1374,8 +1723,17 @@ function renderTests() {
   const lastM = t.misfire[0];
   let h = '';
   if (!S.connected) h += `<div class="note">Conecte o scanner (aba Diagnóstico) para rodar os testes. As inspeções feitas à mão e os resultados anteriores ficam salvos aqui.</div>`;
+  const mixFirst = mixRelevant();
+  if (mixFirst) h += renderMixPlan(dis);
   h += renderPlan(dis);
+  if (!mixFirst) h += renderMixPlan(dis);
   h += `<h2 style="font-size:15px;color:var(--muted);margin:22px 4px 10px">Testes avulsos</h2>`;
+  h += `<div class="card"><h2>Teste das sondas</h2><p class="small muted">Motor quente: vê se a central usa a sonda, se as sondas respondem nas aceleradas e se o medidor de ar está normal.</p>
+    ${t.o2 ? `<details><summary class="small">Último resultado (${esc(when(t.o2.when))})</summary>${o2HTML(t.o2)}</details>` : ''}
+    <button class="btn" id="bO2" ${dis}>Rodar teste (~2 min com o motor quente)</button></div>`;
+  h += `<div class="card"><h2>Teste do cânister</h2><p class="small muted">Estrangula a mangueira da válvula de purga e vê se a mistura rica melhora.</p>
+    ${t.purge ? `<details><summary class="small">Último resultado (${esc(when(t.purge.when))})</summary>${purgeHTML(t.purge)}</details>` : ''}
+    <button class="btn" id="bPurge" ${dis}>Rodar teste (~2 min)</button></div>`;
   h += `<div class="card"><h2>Falhas por cilindro</h2><p class="small muted">Conta as falhas de ignição de cada cilindro com o motor em marcha lenta.</p>
     ${lastM ? `<details><summary class="small">Último resultado (${esc(when(lastM.when))})</summary>${misfireHTML(lastM)}</details>` : ''}
     <button class="btn" id="bMis" ${dis}>Rodar teste (2 min)</button></div>`;
@@ -1413,6 +1771,9 @@ function renderTests() {
   h += `</div>`;
   el.innerHTML = h;
   bindPlan(el);
+  el.querySelectorAll('[data-mact]').forEach(b => b.onclick = () => ({ o2: testO2, fuel: testFuel, purge: testPurge })[b.dataset.mact]());
+  $('#bO2')?.addEventListener('click', testO2);
+  $('#bPurge')?.addEventListener('click', testPurge);
   $('#bMis')?.addEventListener('click', () => testMisfire());
   $('#bContrib')?.addEventListener('click', testContrib);
   $('#bFuel')?.addEventListener('click', testFuel);
