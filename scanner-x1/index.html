@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#11161d">
 <title>Scanner X1</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
 :root{
   --bg:#0c1015; --surface:#151b23; --surface2:#1e2630; --border:#2a3441;
@@ -1460,6 +1463,7 @@ function showTab(tab) {
 document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
 $('#rClose').addEventListener('click', () => { S.cancel = true; const h = S.cancelHook; S.cancelHook = null; if (h) h(); else runnerClose(); });
 
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(e => log('i', 'Modo offline indisponível: ' + e.message));
 load();
 render();
 </script>

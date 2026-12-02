@@ -1,0 +1,15 @@
+{
+  "name": "Scanner X1",
+  "short_name": "Scanner X1",
+  "description": "Diagnóstico OBD2 por Bluetooth para BMW X1 (motor N46)",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0c1015",
+  "theme_color": "#11161d",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
