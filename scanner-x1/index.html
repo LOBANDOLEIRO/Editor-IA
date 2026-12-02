@@ -156,7 +156,8 @@ const S = {
   cancel: false, cancelHook: null, wakeLock: null,
 };
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); if (d) { S.scan = d.scan || null; S.tests = Object.assign(S.tests, d.tests || {}); S.lastLive = d.lastLive || null; } } catch {}
+  try { const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); if (d) { S.scan = d.scan || null; S.tests = Object.assign(S.tests, d.tests || {}); S.lastLive = d.lastLive || null; }
+    const sw = S.tests.swap; if (sw && !sw.pairs && sw.from) sw.pairs = [[sw.from, sw.to]]; } catch {}
 }
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify({ scan: S.scan, tests: S.tests, lastLive: S.lastLive })); } catch {}
@@ -218,20 +219,20 @@ class DemoTransport {
   constructor() {
     this.onData = () => {}; this.onDisconnect = () => {};
     this.t0 = Date.now(); this.last = Date.now();
-    this.rpm = 790; this.targetRpm = 790; this.badCyl = 3; this.acc = 0;
-    this.counts = [0, 0, 0, 0]; this.ewma = [0, 0, 14, 0];
-    this.stored = ['P0303', 'P2187']; this.pending = ['P0303']; this.cleared = false;
+    this.rpm = 790; this.targetRpm = 790; this.bad = [1, 3]; this.coilBad = [1]; this.plugBad = []; this.unplugged = null; this.acc = [0, 0, 0, 0];
+    this.counts = [0, 0, 0, 0]; this.ewma = [11, 0, 14, 0];
+    this.stored = ['P0301', 'P0303']; this.pending = ['P0301', 'P0303']; this.cleared = false;
     this.sup = new Set([0x01,0x03,0x04,0x05,0x06,0x07,0x0C,0x0D,0x0E,0x0F,0x10,0x11,0x13,0x15,0x1C,0x1F,0x20,
                         0x21,0x24,0x2F,0x30,0x31,0x33,0x3C,0x40,0x42,0x44,0x46]);
   }
-  async connect() { await sleep(300); log('DEMO', 'Modo demonstração: simulando um X1 2013 com falha no cilindro 3'); }
+  async connect() { await sleep(300); log('DEMO', 'Modo demonstração: simulando um X1 2013 com falha nos cilindros 1 e 3'); }
   disconnect() { this.onDisconnect(); }
   tick() {
     const now = Date.now(), dt = (now - this.last) / 1000; this.last = now;
     this.rpm += (this.targetRpm - this.rpm) * Math.min(1, dt * 1.5);
-    if (this.badCyl) {
-      this.acc += (this.rpm < 1300 ? 0.9 : 0.3) * dt;
-      while (this.acc >= 1) { this.acc -= 1; this.counts[this.badCyl - 1]++; }
+    for (const b of this.bad) {
+      this.acc[b - 1] += (this.rpm < 1300 ? 0.9 : 0.3) * dt;
+      while (this.acc[b - 1] >= 1) { this.acc[b - 1] -= 1; this.counts[b - 1]++; }
     }
   }
   async write(str) {
@@ -263,9 +264,9 @@ class DemoTransport {
       case 0x03: return [0x02, 0x00];
       case 0x04: return [Math.round((idle ? 22 : 29) * 2.55 + n(3))];
       case 0x05: return [Math.round(Math.min(92, 84 + (Date.now() - this.t0) / 8000)) + 40];
-      case 0x06: { const mf = this.badCyl && idle && Math.random() < .3 ? 7 : 0; return [Math.round(128 + ((idle ? 6 : 1) + n(3) + mf) * 1.28)]; }
+      case 0x06: { const mf = this.bad.length && idle && Math.random() < .3 ? 7 : 0; return [Math.round(128 + ((idle ? 6 : 1) + n(3) + mf) * 1.28)]; }
       case 0x07: return [Math.round(128 + (idle ? 12 : 3) * 1.28)];
-      case 0x0C: return w(Math.max(0, Math.round((this.rpm + n(idle && this.badCyl ? 55 : 15)) * 4)));
+      case 0x0C: { const off = this.unplugged && !this.bad.includes(this.unplugged); return w(Math.max(0, Math.round((this.rpm - (off ? 150 : 0) + n(off ? 90 : idle && this.bad.length ? 55 : 15)) * 4))); }
       case 0x0D: return [0];
       case 0x0E: return [Math.round(((idle ? 8 : 24) + n(2) + 64) * 2)];
       case 0x0F: return [72];
@@ -303,7 +304,7 @@ class DemoTransport {
     if (c === '0A') return 'NO DATA';
     if (c === '04') { this.stored = []; this.pending = []; this.counts = [0, 0, 0, 0]; this.cleared = true; return '44'; }
     if (c === '0902') return F([0x49, 0x02, 0x01, ...[...'WBAVL31090VP12345'].map(x => x.charCodeAt(0))]);
-    if (c === '020200') return this.cleared ? '4202000000' : F([0x42, 0x02, 0x00, ...DemoTransport.enc('P0303')]);
+    if (c === '020200') return this.cleared ? '4202000000' : F([0x42, 0x02, 0x00, ...DemoTransport.enc('P0301')]);
     if (/^02[0-9A-F]{2}00$/.test(c)) {
       if (this.cleared) return 'NO DATA';
       const p = parseInt(c.slice(2, 4), 16);
@@ -854,6 +855,8 @@ function misfireVerdict(r) {
       return { level: rough ? 'warn' : 'ok', title: 'Nenhuma falha durante o teste', text: 'Se o problema é intermitente, repita com o motor frio, logo depois da partida, ou depois de rodar com o carro (a falha às vezes só aparece com carga).' + roughTxt + pendTxt };
     }
     if (top.delta / tot >= 0.6 && top.delta >= 3) return { level: 'bad', cyl: top.c, title: `Falhas concentradas no cilindro ${top.c} (${top.delta} de ${tot})`, text: `Próximo passo: “Troca de bobina” trocando a bobina do cilindro ${top.c} com a de um cilindro vizinho.` + roughTxt + pendTxt };
+    const set = r.cyls.filter(c => c.delta >= 3 && c.delta >= 0.3 * top.delta);
+    if (set.length === 2 && set.reduce((a, b) => a + b.delta, 0) / tot >= 0.8) return { level: 'bad', cyl: set[0].c, cyls: set.map(c => c.c), title: `Falhas nos cilindros ${set.map(c => c.c).join(' e ')} (${set.map(c => c.delta).join(' e ')} de ${tot})`, text: 'Dois cilindros específicos: pode ser uma peça ruim em cada um ou uma causa comum aos dois (óleo nos poços das velas, ar falso perto deles). Siga o Plano guiado.' + roughTxt + pendTxt };
     return { level: 'bad', title: `Falhas espalhadas em vários cilindros (${tot} no total)`, text: 'Quando vários cilindros falham, a causa costuma ser comum a todos: entrada falsa de ar, pressão de combustível, Valvetronic ou combustível ruim. Rode o “Teste de mistura”.' + roughTxt + pendTxt };
   }
   if (pendCyl.length) return { level: 'bad', cyl: pendCyl[0], title: `Código pendente de falha no cilindro ${pendCyl.join(', ')}`, text: 'Próximo passo: troca de bobina nesse cilindro.' + roughTxt };
@@ -976,20 +979,110 @@ function fuelHTML(r) {
     </table>`;
 }
 
-/* ---------- Assistente de troca (bobina / vela / bico) ---------- */
-const PART = { bobina: { a: 'a bobina', o: 'bobinas', n: 'Bobina' }, vela: { a: 'a vela', o: 'velas', n: 'Vela' }, bico: { a: 'o bico injetor', o: 'bicos injetores', n: 'Bico injetor' } };
-function suspectCyl() {
-  const m = S.tests.misfire[0]; if (m?.verdict?.cyl) return m.verdict.cyl;
-  const codes = [...(S.scan?.stored || []), ...(S.scan?.pending || [])].find(c => /^P030[1-8]$/.test(c));
-  return codes ? +codes[4] : 1;
+/* ---------- Teste de contribuição (desligar bobina por bobina) ---------- */
+async function sampleRpm(secs) {
+  const a = [], t0 = Date.now();
+  while ((Date.now() - t0) / 1000 < secs) {
+    checkCancel();
+    const r = await readPid(0x0C); if (num(r)) a.push(r);
+    const el = $('#crRpm'); if (el) el.textContent = fmt(r, 0);
+    const bar = $('#crBar'); if (bar) bar.style.width = Math.min(100, 100 * (Date.now() - t0) / 1000 / secs) + '%';
+  }
+  return { avg: avg(a), sd: sd(a), n: a.length };
 }
-function swapStart() {
-  const from = +$('#swFrom').value, to = +$('#swTo').value, part = $('#swPart').value;
-  if (from === to) { alert('Escolha cilindros diferentes.'); return; }
+function crScreen(html) { rBody(`${html}<div class="big" id="crRpm">—</div><p class="muted small" style="text-align:center;margin-top:0">rpm</p><div class="bar"><i id="crBar"></i></div>`); }
+async function testContrib() {
+  if (!requireConn()) return;
+  stopLive(); runnerOpen('Teste de contribuição');
+  try {
+    rBody(`<p>Você solta a bobina de um cilindro por vez e o app mede quanto a rotação cai. <b>Cilindro bom</b>: a rotação cai e o motor treme mais. <b>Cilindro que já não queima</b>: nada muda.</p>
+      <ol class="steps"><li>Motor ligado e quente, em marcha lenta, câmbio em P ou ponto morto, freio de mão puxado, A/C desligado.</li>
+      <li>Tire a capa plástica de cima do motor. As 4 bobinas ficam em fila; o <b>cilindro 1 é o da frente</b> (lado da correia).</li>
+      <li>Solte só o <b>conector elétrico</b> (aperte a trava e puxe o plugue). Com o motor ligado, não puxe a bobina para fora e não encoste no corpo dela.</li>
+      <li>Cada cilindro fica desligado só alguns segundos: combustível sem queimar esquenta o catalisador.</li></ol>
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    await ensureEngine(); await warmCheck();
+    crScreen('<h3 style="margin-top:0">Medindo a marcha lenta normal</h3><p>Todas as bobinas conectadas. Não mexa em nada.</p>');
+    const base = await sampleRpm(T(10));
+    const rows = [];
+    for (let c = 1; c <= 4; c++) {
+      rBody(`<h3 style="margin-top:0">Cilindro ${c}</h3><p>Solte o <b>conector da bobina do cilindro ${c}</b> e toque no botão.</p>
+        <button class="btn" id="bUn">Soltei o cilindro ${c}</button><button class="btn secondary" id="bSkip">Pular este cilindro</button>`);
+      const choice = await Promise.race([waitBtn('bUn').then(() => 'un'), new Promise(res => { $('#bSkip').onclick = () => res('skip'); })]);
+      if (choice === 'skip') { rows.push({ c, skipped: true }); continue; }
+      if (S.demo) S.tr.unplugged = c;
+      crScreen(`<h3 style="margin-top:0">Cilindro ${c} desligado</h3><p>Medindo… <b>não reconecte ainda.</b></p>`);
+      await sleep(FAST ? 300 : 1200);
+      const m = await sampleRpm(T(6));
+      if (S.demo) S.tr.unplugged = null;
+      rBody(`<h3 style="margin-top:0">Reconecte o cilindro ${c}</h3><p>Encaixe o conector até ouvir o clique da trava.</p><button class="btn ok" id="bRe">Reconectei o cilindro ${c}</button>`);
+      await waitBtn('bRe');
+      crScreen('<p>Esperando a marcha lenta estabilizar…</p>');
+      await sampleRpm(T(5));
+      rows.push({ c, avg: m.avg, sd: m.sd, drop: base.avg - m.avg });
+    }
+    const res = { when: new Date().toISOString(), base, rows, demo: S.demo };
+    res.verdict = contribVerdict(res);
+    S.tests.contrib = res; save();
+    rBody(contribHTML(res) + '<button class="btn" id="bDone">Fechar</button>');
+    $('#rClose').textContent = 'Fechar';
+    await waitBtn('bDone').catch(() => {});
+    runnerClose(); render();
+  } catch (e) { if (S.demo && S.tr) S.tr.unplugged = null; runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+}
+function contribScore(r, x) { return Math.max(0, x.drop) + Math.max(0, x.sd - r.base.sd); }
+function contribVerdict(r) {
+  const done = r.rows.filter(x => !x.skipped && num(x.drop));
+  if (done.length < 2) return { level: 'warn', dead: [], title: 'Poucos cilindros medidos', text: 'Meça pelo menos dois cilindros para dar para comparar.' };
+  const mx = Math.max(...done.map(x => contribScore(r, x)));
+  if (mx < 30) return { level: 'warn', dead: [], title: 'Diferença pequena demais para concluir', text: 'A central compensou rápido, ou todos os cilindros estão parecidos. Repita olhando o motor: o cilindro em que nada muda é o que não queima.' };
+  const dead = done.filter(x => contribScore(r, x) < 0.35 * mx).map(x => x.c);
+  if (!dead.length) return { level: 'ok', dead, title: 'Todos os cilindros medidos estão trabalhando', text: 'Nenhum cilindro está morto agora. Se a falha vem e vai, repita com o motor frio ou na hora em que estiver trepidando.' };
+  const pl = dead.length > 1;
+  return { level: 'bad', dead, title: `${pl ? 'Cilindros' : 'Cilindro'} ${dead.join(' e ')} não ${pl ? 'estão' : 'está'} queimando`, text: `Soltar a bobina ${pl ? 'desses cilindros' : 'desse cilindro'} quase não muda nada: ${pl ? 'eles já estão parados' : 'ele já está parado'}. Isso confirma ONDE está o problema, mas não O QUE é. Pode ser bobina, vela, óleo no poço da vela, bico ou compressão. Os próximos passos do plano separam isso.` };
+}
+function contribHTML(r) {
+  const v = r.verdict, mx = Math.max(1, ...r.rows.filter(x => !x.skipped).map(x => contribScore(r, x)));
+  return `<div class="verdict ${v.level}"><strong>${esc(v.title)}</strong>${esc(v.text)}</div>
+    <table class="kv"><tr><td>Marcha lenta normal</td><td>${fmt(r.base.avg, 0)} rpm (±${fmt(r.base.sd, 0)})</td></tr>
+    ${r.rows.map(x => x.skipped ? `<tr><td>Cilindro ${x.c}</td><td class="muted">pulado</td></tr>` :
+      `<tr><td>Cilindro ${x.c} desligado</td><td>caiu ${fmt(x.drop, 0)} rpm · ±${fmt(x.sd, 0)} <span class="tag ${v.dead.includes(x.c) ? 'bad' : 'ok'}">${v.dead.includes(x.c) ? 'morto' : 'trabalhando'}</span></td></tr>`).join('')}</table>
+    <p class="muted small">Cilindro bom: quando é desligado, a rotação cai e oscila mais. Cilindro morto: quase nada muda.</p>`;
+}
+
+/* ---------- Assistente de troca (bobina / vela / bico) ---------- */
+const PART = { bobina: { a: 'a bobina', n: 'Bobina' }, vela: { a: 'a vela', n: 'Vela' }, bico: { a: 'o bico injetor', n: 'Bico injetor' } };
+function misSet(r) {
+  if (!r) return new Set();
+  if (r.supported) { const mx = Math.max(0, ...r.cyls.map(c => c.delta)); return new Set(r.cyls.filter(c => c.delta >= 3 && c.delta >= 0.3 * mx).map(c => c.c)); }
+  return new Set((r.pending || []).filter(c => /^P030[1-8]$/.test(c)).map(c => +c[4]));
+}
+function suspectCyls() {
+  const s = misSet(S.tests.misfire.find(r => r.label !== 'depois da troca')); if (s.size) return [...s].sort();
+  const d = S.tests.contrib?.verdict?.dead; if (d?.length) return d;
+  const codes = [...(S.scan?.stored || []), ...(S.scan?.pending || [])].filter(c => /^P030[1-8]$/.test(c)).map(c => +c[4]);
+  return codes.length ? [...new Set(codes)].sort() : [1, 3];
+}
+function freezeCyls() { const p = planState(); if (!p.cyls?.length) { p.cyls = suspectCyls(); save(); } }
+function planCyls() { return S.tests.plan?.cyls?.length ? S.tests.plan.cyls : suspectCyls(); }
+function partners(cyls) {
+  const used = new Set(cyls);
+  return cyls.slice(0, 2).map(c => { const t = [c + 1, c - 1, c + 2, c - 2, c + 3, c - 3].find(x => x >= 1 && x <= 4 && !used.has(x)); if (t) used.add(t); return [c, t]; }).filter(p => p[1]);
+}
+function swapStart(part, pairs) {
+  if (!pairs) {
+    part = $('#swPart').value; pairs = [[+$('#swFrom').value, +$('#swTo').value]];
+    const f2 = +$('#swFrom2').value, t2 = +$('#swTo2').value; if (f2 && t2) pairs.push([f2, t2]);
+  }
+  freezeCyls();
+  const flat = pairs.flat();
+  if (new Set(flat).size !== flat.length) { alert('Cada cilindro só pode aparecer uma vez nas trocas.'); return; }
   const m = S.tests.misfire[0];
   const before = m && Date.now() - new Date(m.when).getTime() < 6 * 3600e3 ? m : null; // só vale um teste recente
-  S.tests.swap = { part, from, to, before, after: null, stage: before ? 2 : 1, created: new Date().toISOString() };
+  S.tests.swap = { part, pairs, before, after: null, stage: before ? 2 : 1, created: new Date().toISOString() };
   save(); renderTests();
+  setTimeout(() => document.getElementById('swapCard')?.scrollIntoView({ behavior: 'smooth' }), 50);
 }
 async function swapRunBefore() {
   const r = await testMisfire('antes da troca');
@@ -997,26 +1090,107 @@ async function swapRunBefore() {
 }
 async function swapRunAfter() {
   const sw = S.tests.swap; if (!sw) return;
-  if (S.demo && sw.part === 'bobina' && S.tr && S.tr.badCyl === sw.from) S.tr.badCyl = sw.to; // simula bobina ruim mudando de lugar
+  if (S.demo && S.tr && !sw.demoApplied) { // simula: só a bobina do cilindro 1 está ruim e muda de lugar
+    const tr = S.tr, list = sw.part === 'bobina' ? tr.coilBad : sw.part === 'vela' ? tr.plugBad : [];
+    tr.bad = tr.bad.map(b => { const p = sw.pairs.find(x => x.includes(b)); return p && list.includes(b) ? (p[0] === b ? p[1] : p[0]) : b; });
+    sw.demoApplied = true;
+  }
   const r = await testMisfire('depois da troca');
-  if (r && S.tests.swap) { sw.after = r; sw.stage = 3; sw.verdict = swapVerdict(sw); save(); renderTests(); }
+  if (r && S.tests.swap) {
+    sw.after = r; sw.stage = 3; sw.verdict = swapVerdict(sw);
+    S.tests.swapDone = S.tests.swapDone || {}; S.tests.swapDone[sw.part] = sw;
+    save(); renderTests();
+  }
 }
 function swapVerdict(sw) {
-  const P = PART[sw.part];
-  const cnt = (r, c) => r?.cyls?.find(x => x.c === c)?.delta ?? 0;
-  const top = r => { if (!r?.supported) return r?.verdict?.cyl ?? null; const t = r.cyls.reduce((a, b) => b.delta > a.delta ? b : a, { c: null, delta: 0 }); return t.delta >= 3 ? t.c : null; };
-  const a = sw.after, after = top(a);
-  if (!a) return null;
-  if (after === sw.to) return { level: 'bad', title: `A falha MUDOU junto: ${P.n.toLowerCase()} com defeito`, text: `Antes falhava o cilindro ${sw.from}; depois da troca falha o cilindro ${sw.to} (${cnt(a, sw.to)} falhas), onde agora está ${P.a} que veio do ${sw.from}. Troque essa peça.${sw.part === 'bobina' ? ' Dica: no N46 vale trocar as velas junto se estiverem velhas.' : ''}` };
-  if (after === sw.from) {
-    const next = sw.part === 'bobina' ? 'Faça a mesma troca com as velas (aproveite para ver se a vela está com óleo, carvão ou eletrodo gasto).' : sw.part === 'vela' ? 'Agora troque os bicos injetores de lugar, ou peça um teste de compressão desse cilindro.' : 'Bobina, vela e bico descartados: peça um teste de compressão/estanqueidade desse cilindro (válvulas, anéis, Valvetronic).';
-    return { level: 'warn', title: `A falha FICOU no cilindro ${sw.from}: ${P.n.toLowerCase()} está OK`, text: next };
+  const P = PART[sw.part], A = misSet(sw.after), res = [], lines = [];
+  let level = 'ok';
+  for (const [f, t] of sw.pairs) {
+    if (A.has(t) && !A.has(f)) { res.push('moved'); level = 'bad'; lines.push(`Cil. ${f}⇄${t}: a falha MUDOU para o cilindro ${t} junto com ${P.a}. ${P.n} que era do cilindro ${f} está com defeito: troque.`); }
+    else if (A.has(f)) { res.push('stayed'); if (level === 'ok') level = 'warn'; lines.push(`Cil. ${f}⇄${t}: a falha FICOU no cilindro ${f}. ${P.n} está OK; o problema é outra coisa nesse cilindro.`); }
+    else { res.push('gone'); lines.push(`Cil. ${f}⇄${t}: sem falha depois da troca. Provável mau contato no conector, que se resolveu ao mexer. Fique de olho.`); }
   }
-  if (after == null) return { level: 'ok', title: 'Sem falhas depois da troca', text: 'Pode ter sido mau contato no conector, que se resolveu ao mexer. Observe nos próximos dias; se voltar, repita o teste.' };
-  return { level: 'warn', title: `Resultado inconclusivo (agora falha o cilindro ${after})`, text: 'O padrão mudou de um jeito inesperado. Repita o teste com o motor quente e mande o relatório para análise.' };
+  const next = res.includes('stayed') ? (sw.part === 'bobina' ? ' Próximo: trocar as velas de lugar do mesmo jeito (veja se têm óleo ou carvão).' : sw.part === 'vela' ? ' Próximo: bicos injetores e teste de compressão.' : ' Próximo: teste de compressão.') : '';
+  const title = res.every(x => x === 'moved') ? `${P.n} com defeito` : res.every(x => x === 'stayed') ? `${P.n} OK: a falha ficou no mesmo cilindro` : res.every(x => x === 'gone') ? 'Sem falhas depois da troca' : 'Resultado misto (veja cada troca)';
+  return { level, title, text: lines.join(' ') + next, res };
 }
 async function swapClear() { await clearCodes(); }
 function swapReset() { if (confirm('Recomeçar o assistente de troca?')) { S.tests.swap = null; save(); renderTests(); } }
+
+/* ---------- Plano guiado ---------- */
+const PLAN_OPTS = {
+  wells: [
+    ['oil_well', 'Tem óleo dentro do poço da vela', 'bad', 'Junta da tampa de válvulas (e as vedações dos tubos das velas) vazando óleo no poço. O óleo desvia a faísca e estraga a bobina. É uma causa muito comum de falha em cilindros específicos. Solução: trocar a junta da tampa de válvulas junto com as vedações, limpar bem os poços e colocar velas novas. Bobina que ficou mergulhada em óleo pode ter sido danificada; teste depois.'],
+    ['wet_fuel', 'Vela molhada de gasolina ou preta úmida', 'warn', 'O combustível chega mas não queima: falta faísca. Suspeitos: bobina, vela ou conector. Faça a troca de bobinas (passo 4).'],
+    ['oily_tip', 'Ponta da vela suja de óleo ou carvão (por dentro do cilindro)', 'bad', 'Óleo queimando dentro do cilindro: retentores de válvula ou anéis (o N46 tem fama de consumir óleo). Vela nova resolve por pouco tempo. Vá para o teste de compressão (passo 7).'],
+    ['dry', 'Vela seca e limpa, bem diferente das outras', 'warn', 'Pouco ou nenhum combustível chegando: bico injetor ou o conector/chicote dele. Vá para o passo 6 (bicos).'],
+    ['normal', 'Poço seco e velas parecidas com as dos outros cilindros', 'ok', 'Nada visível. Siga para a troca de bobinas.'],
+  ],
+  inj: [
+    ['inj_bad', 'Algum bico sem clique, resistência diferente ou conector ruim', 'bad', 'Bico injetor ou chicote desse cilindro. Conserte o conector ou chicote, ou leve os bicos para uma loja de injeção (limpeza e teste de vazão e vazamento em bancada) antes de comprar novos.'],
+    ['inj_ok', 'Os bicos clicam igual e a resistência é parecida nos 4', 'ok', 'A parte elétrica dos bicos parece OK. Um bico pode estar entupido mesmo assim; o teste em bancada confirma. Siga para a compressão.'],
+  ],
+  comp: [
+    ['comp_low', 'Compressão baixa nos cilindros que falham', 'bad', 'Problema mecânico. Faça o teste de estanqueidade (leak-down) para saber por onde escapa: ar saindo pela admissão = válvula de admissão; pelo escapamento = válvula de escape; pelo bocal do óleo = anéis; bolhas no radiador = junta do cabeçote. Isso é serviço de oficina.'],
+    ['comp_ok', 'Compressão boa e parecida nos 4 cilindros', 'ok', 'A parte mecânica básica está OK. Sobram: Valvetronic (adaptação, ou desgaste das alavancas intermediárias que abrem pouco a válvula em marcha lenta), ar falso perto desses cilindros (junta do coletor) e bico entupido. Passo 8.'],
+  ],
+};
+function planState() { if (!S.tests.plan) S.tests.plan = { cyls: null, ans: {} }; return S.tests.plan; }
+function planSteps() {
+  const t = S.tests, d = t.swapDone || {}, cs = planCyls().join(' e '), pr = partners(planCyls()).map(p => p.join('⇄')).join(' e ');
+  return [
+    { id: 'contrib', title: 'Confirmar quais cilindros estão mortos', desc: 'O app mede quanto a rotação cai quando você solta cada bobina. Atenção: soltar a bobina e “não acontecer nada” mostra que o cilindro não queima, mas <b>não</b> inocenta a bobina. Se a bobina está queimada, soltar ela também não muda nada.', act: ['contrib', 'Rodar teste de contribuição'], res: t.contrib?.verdict },
+    { id: 'fuel', title: 'Descartar entrada falsa de ar', desc: 'Teste de mistura (lenta × 2500 rpm). O MAP novo melhorou por uns dias e depois voltou: isso é típico de quando a central zera o aprendizado (bateria desligada, códigos apagados) e depois reaprende um problema que continua lá, como ar falso.', act: ['fuel', 'Rodar teste de mistura'], res: t.fuel?.verdict },
+    { id: 'wells', title: `Olhar os poços e as velas dos cilindros ${cs}`, desc: 'Motor desligado e frio. Tire a capa, solte as bobinas desses cilindros e olhe dentro do poço com uma lanterna. Depois tire as velas (chave de vela 16 mm longa) e compare com a vela de um cilindro bom.', opts: 'wells' },
+    { id: 'coil', title: 'Trocar as bobinas de lugar', desc: `Troca cada bobina com falha com a de um cilindro bom (${pr}) e mede de novo. Se a falha mudar de cilindro, é bobina. Custo zero.`, act: ['coil', 'Abrir assistente (bobinas)'], res: d.bobina?.verdict },
+    { id: 'plug', title: 'Trocar as velas de lugar', desc: 'Só se a falha não acompanhou a bobina. É o mesmo esquema: troca as velas de lugar e mede de novo.', act: ['plug', 'Abrir assistente (velas)'], res: d.vela?.verdict },
+    { id: 'inj', title: `Bicos injetores dos cilindros ${cs}`, desc: 'Com o motor ligado, encoste a ponta de uma chave de fenda comprida no corpo de cada bico e o cabo perto do ouvido: o “tic-tic” deve ser igual nos 4. Com o motor desligado, solte o conector de cada bico e meça a resistência com multímetro: os 4 devem dar valores parecidos. Veja também se o conector não está oxidado ou com fio partido. No N46 os bicos ficam embaixo do coletor de admissão; se o acesso for difícil, uma oficina de injeção faz o teste.', opts: 'inj' },
+    { id: 'comp', title: 'Teste de compressão', desc: 'Na oficina ou com um medidor de compressão. Motor quente, as 4 velas fora, acelerador todo pressionado, alguns segundos de partida por cilindro. Os 4 valores devem ser parecidos (diferença menor que uns 10%).', opts: 'comp' },
+    { id: 'bmw', title: 'Leitura específica BMW e adaptações', info: true, desc: `O OBD genérico não mostra tudo. Com uma ferramenta própria da BMW dá para ler a memória de falhas completa da central, ver o valor de “funcionamento irregular” de cada cilindro e, <b>depois do conserto</b>, refazer a adaptação do Valvetronic e zerar o aprendizado de mistura. Essas são as únicas “alterações” de software que ajudam de verdade; nenhuma reprogramação conserta bobina, vela, bico ou compressão.
+      <ul class="tips"><li><b>Deep OBD</b> (grátis, código aberto no GitHub, para Android): feito para BMW, funciona em carros D-CAN como o seu X1. Com ELM327, só funciona com o chip PIC18F25K80 original (v1.4b, 1.5 ou 2.1); muitos clones baratos não servem.</li>
+      <li><b>BimmerLink</b> (pago): confira no site se o seu carro e o seu adaptador são compatíveis antes de pagar.</li>
+      <li><b>ISTA</b> no PC com cabo K+DCAN, ou uma oficina especializada em BMW.</li></ul>` },
+  ];
+}
+function renderPlan(dis) {
+  const p = planState(), cyls = planCyls(), steps = planSteps();
+  const resOf = s => s.res || (s.opts && p.ans[s.id] ? (() => { const o = PLAN_OPTS[s.opts].find(x => x[0] === p.ans[s.id]); return o && { level: o[2], title: o[1], text: o[3] }; })() : null);
+  const findings = steps.map(s => ({ s, r: resOf(s) })).filter(x => x.r && x.r.level === 'bad');
+  const nextIdx = steps.findIndex(s => !s.info && !resOf(s));
+  let h = `<div class="card"><h2>Plano guiado: falha de ignição</h2>
+    <p class="small muted">Passo a passo do mais barato e rápido para o mais caro. Cada resultado diz o que fazer em seguida.</p>
+    <label class="f">Cilindros com falha</label><div class="row">${[1, 2, 3, 4].map(c => `<label class="check" style="margin:0"><input type="checkbox" data-pcyl="${c}" ${cyls.includes(c) ? 'checked' : ''}>${c}</label>`).join('')}</div>`;
+  if (findings.length) h += `<h3>Já encontrado</h3><ul class="tips">${findings.map(x => `<li><b>${esc(x.r.title)}</b></li>`).join('')}</ul>`;
+  if (nextIdx >= 0) h += `<div class="note" style="margin:12px 0 0"><b>Faça agora:</b> passo ${nextIdx + 1}, ${esc(steps[nextIdx].title.toLowerCase())}.</div>`;
+  h += `</div>`;
+  steps.forEach((s, i) => {
+    const r = resOf(s);
+    h += `<div class="card"><h2>${i + 1}. ${esc(s.title)} ${s.info ? '' : `<span class="tag ${r ? r.level : ''}">${r ? 'feito' : 'pendente'}</span>`}</h2>`;
+    if (r) h += `<div class="verdict ${r.level}"><strong>${esc(r.title)}</strong>${esc(r.text || '')}</div>`;
+    h += `<details ${r ? '' : 'open'}><summary class="small">Como fazer</summary><div class="small">${s.desc}</div></details>`;
+    if (s.act) h += `<button class="btn ${r ? 'secondary' : ''}" data-pact="${s.act[0]}" ${s.act[0] === 'coil' || s.act[0] === 'plug' ? '' : dis}>${esc(r ? s.act[1].replace('Rodar', 'Repetir') : s.act[1])}</button>`;
+    if (s.opts) {
+      if (p.ans[s.id]) h += `<button class="btn secondary" data-punans="${s.id}">Mudar resposta</button>`;
+      else h += `<p class="small" style="margin-top:10px"><b>O que você encontrou?</b></p>` + PLAN_OPTS[s.opts].map(o => `<button class="btn secondary" style="text-align:left" data-pans="${s.id}:${o[0]}">${esc(o[1])}</button>`).join('');
+    }
+    h += `</div>`;
+  });
+  return h;
+}
+function bindPlan(el) {
+  el.querySelectorAll('[data-pcyl]').forEach(b => b.onchange = () => {
+    const p = planState(); const set = new Set(planCyls()); const c = +b.dataset.pcyl;
+    b.checked ? set.add(c) : set.delete(c); p.cyls = [...set].sort(); save(); renderTests();
+  });
+  el.querySelectorAll('[data-pans]').forEach(b => b.onclick = () => { const [k, v] = b.dataset.pans.split(':'); freezeCyls(); planState().ans[k] = v; save(); renderTests(); });
+  el.querySelectorAll('[data-punans]').forEach(b => b.onclick = () => { delete planState().ans[b.dataset.punans]; save(); renderTests(); });
+  el.querySelectorAll('[data-pact]').forEach(b => b.onclick = () => {
+    const a = b.dataset.pact; freezeCyls();
+    if (a === 'contrib') testContrib();
+    else if (a === 'fuel') testFuel();
+    else swapStart(a === 'coil' ? 'bobina' : 'vela', partners(planCyls()));
+  });
+}
 
 /* =========================================================================
    Relatório
@@ -1057,14 +1231,24 @@ function buildReport() {
     r.verdict.tips.forEach(x => L.push('  - ' + x));
     L.push('');
   }
-  const sw = t.swap;
-  if (sw?.after) {
-    L.push(`== TROCA DE ${PART[sw.part].n.toUpperCase()}: cilindro ${sw.from} <-> cilindro ${sw.to}`);
+  if (t.contrib) {
+    const r = t.contrib;
+    L.push(`== TESTE DE CONTRIBUIÇÃO (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
+    L.push(`Lenta normal: ${fmt(r.base.avg, 0)} ±${fmt(r.base.sd, 0)} rpm`);
+    r.rows.forEach(x => L.push(x.skipped ? `  cil${x.c}: pulado` : `  cil${x.c} desligado: caiu ${fmt(x.drop, 0)} rpm, ±${fmt(x.sd, 0)}${r.verdict.dead.includes(x.c) ? '  <- MORTO' : ''}`));
+    L.push('Resultado: ' + r.verdict.title + '.');
+    L.push('');
+  }
+  Object.values(t.swapDone || {}).forEach(sw => {
+    L.push(`== TROCA DE ${PART[sw.part].n.toUpperCase()}: ${sw.pairs.map(p => 'cil ' + p.join(' <-> ')).join(', ')}`);
     const fmtR = r => r?.supported ? r.cyls.map(c => `cil${c.c}=${c.delta}`).join(' ') : (r?.verdict?.title || '—');
     L.push('Antes:  ' + fmtR(sw.before)); L.push('Depois: ' + fmtR(sw.after));
     if (sw.verdict) L.push('Resultado: ' + sw.verdict.title + '. ' + sw.verdict.text);
     L.push('');
-  }
+  });
+  const pa = t.plan?.ans || {};
+  const ansL = Object.entries(pa).map(([k, v]) => { const o = (PLAN_OPTS[k] || []).find(x => x[0] === v); return o ? `  ${({ wells: 'Poços/velas', inj: 'Bicos', comp: 'Compressão' })[k]}: ${o[1]}` : null; }).filter(Boolean);
+  if (ansL.length) { L.push('== INSPEÇÕES (plano guiado)'); L.push(...ansL); L.push(''); }
   if (S.lastLive) {
     L.push('== ÚLTIMA LEITURA AO VIVO (' + new Date(S.lastLive.t).toLocaleString('pt-BR') + ')');
     Object.keys(S.lastLive).filter(k => k !== 't').forEach(k => { const p = +k; if (PID[p] && num(S.lastLive[k])) L.push(`  ${PID[p].n}: ${pidText(p, S.lastLive[k])} ${PID[p].txt ? '' : PID[p].u}`); });
@@ -1148,7 +1332,7 @@ function renderDiag() {
 function nextSteps(all) {
   const steps = [];
   const cyl = all.filter(c => /^P030[1-8]$/.test(c)).map(c => +c[4]);
-  if (cyl.length) steps.push(`Falha de ignição no cilindro <b>${cyl.join(', ')}</b>: rode “Falhas por cilindro” e depois a “Troca de bobina”.`);
+  if (cyl.length) steps.push(`Falha de ignição no${cyl.length > 1 ? 's cilindros' : ' cilindro'} <b>${cyl.join(' e ')}</b>: siga o <b>Plano guiado</b> na aba Testes. Ele vai do teste mais barato ao mais caro e diz o que fazer em cada resultado.`);
   if (all.includes('P0300')) steps.push('Falhas em vários cilindros: rode o “Teste de mistura” para procurar uma causa comum (ar falso, combustível).');
   if (all.some(c => /^(P0171|P2187|P2177|P0172|P2188|P2178)$/.test(c))) steps.push('Código de mistura: rode o “Teste de mistura”. Ele separa entrada falsa de ar de falta de combustível.');
   if (all.some(c => /^P001[0-7]$/.test(c))) steps.push('Código de VANOS: confira o nível e a idade do óleo antes de qualquer peça.');
@@ -1186,43 +1370,50 @@ function renderTests() {
   const dis = !S.connected || S.busy ? 'disabled' : '';
   const lastM = t.misfire[0];
   let h = '';
-  if (!S.connected) h += `<div class="note">Conecte o scanner (aba Diagnóstico) para rodar os testes. Os últimos resultados ficam salvos aqui.</div>`;
-  h += `<div class="card"><h2>1. Falhas por cilindro</h2><p class="small muted">Conta as falhas de ignição de cada cilindro com o motor em marcha lenta. Mostra qual cilindro está falhando.</p>
-    ${lastM ? `<details ${!sw ? 'open' : ''}><summary class="small">Último resultado (${esc(when(lastM.when))})</summary>${misfireHTML(lastM)}</details>` : ''}
+  if (!S.connected) h += `<div class="note">Conecte o scanner (aba Diagnóstico) para rodar os testes. As inspeções feitas à mão e os resultados anteriores ficam salvos aqui.</div>`;
+  h += renderPlan(dis);
+  h += `<h2 style="font-size:15px;color:var(--muted);margin:22px 4px 10px">Testes avulsos</h2>`;
+  h += `<div class="card"><h2>Falhas por cilindro</h2><p class="small muted">Conta as falhas de ignição de cada cilindro com o motor em marcha lenta.</p>
+    ${lastM ? `<details><summary class="small">Último resultado (${esc(when(lastM.when))})</summary>${misfireHTML(lastM)}</details>` : ''}
     <button class="btn" id="bMis" ${dis}>Rodar teste (2 min)</button></div>`;
-  h += `<div class="card"><h2>2. Teste de mistura</h2><p class="small muted">Lenta × 2500 rpm: diz se o problema é <b>entrada falsa de ar</b>, <b>falta de combustível</b> ou se a mistura está boa.</p>
+  h += `<div class="card"><h2>Teste de contribuição</h2><p class="small muted">Solta uma bobina por vez e mede a queda de rotação para achar os cilindros mortos.</p>
+    ${t.contrib ? `<details><summary class="small">Último resultado (${esc(when(t.contrib.when))})</summary>${contribHTML(t.contrib)}</details>` : ''}
+    <button class="btn" id="bContrib" ${dis}>Rodar teste (~3 min)</button></div>`;
+  h += `<div class="card"><h2>Teste de mistura</h2><p class="small muted">Lenta × 2500 rpm: diz se o problema é <b>entrada falsa de ar</b>, <b>falta de combustível</b> ou se a mistura está boa.</p>
     ${t.fuel ? `<details><summary class="small">Último resultado (${esc(when(t.fuel.when))})</summary>${fuelHTML(t.fuel)}</details>` : ''}
     <button class="btn" id="bFuel" ${dis}>Rodar teste (~1,5 min)</button></div>`;
-  h += `<div class="card"><h2>3. Troca de bobina (ou vela / bico)</h2>`;
+  h += `<div class="card" id="swapCard"><h2>Troca de peças entre cilindros</h2>`;
   if (!sw) {
-    const s = suspectCyl(), d = s === 1 ? 2 : s - 1;
-    const opt = v => [1, 2, 3, 4].map(i => `<option value="${i}" ${i === v ? 'selected' : ''}>Cilindro ${i}</option>`).join('');
-    h += `<p class="small muted">Troca a peça do cilindro que falha com a de outro cilindro e compara. Se a falha mudar de lugar junto com a peça, a peça é que está ruim. Assim você não compra peça à toa.</p>
+    const cs = planCyls(), pr = partners(cs);
+    const opt = (v, none) => (none ? '<option value="0">— nenhuma —</option>' : '') + [1, 2, 3, 4].map(i => `<option value="${i}" ${i === v ? 'selected' : ''}>Cilindro ${i}</option>`).join('');
+    h += `<p class="small muted">Troca a peça do cilindro que falha com a de um cilindro bom e compara. Se a falha mudar de lugar junto com a peça, a peça está ruim. Assim você não compra peça à toa.</p>
       <label class="f">Peça a trocar</label><select id="swPart"><option value="bobina">Bobina</option><option value="vela">Vela</option><option value="bico">Bico injetor</option></select>
-      <label class="f">Cilindro que falha</label><select id="swFrom">${opt(s)}</select>
-      <label class="f">Trocar com o cilindro</label><select id="swTo">${opt(d)}</select>
+      <label class="f">Troca 1</label><div class="row"><select id="swFrom">${opt(pr[0]?.[0] ?? cs[0])}</select><select id="swTo">${opt(pr[0]?.[1] ?? 2)}</select></div>
+      <label class="f">Troca 2 (opcional)</label><div class="row"><select id="swFrom2">${opt(pr[1]?.[0] ?? 0, true)}</select><select id="swTo2">${opt(pr[1]?.[1] ?? 0, true)}</select></div>
       <p class="small muted">No N46 o cilindro 1 é o da frente do carro (lado da correia) e o 4 fica perto do para-brisa.</p>
       <button class="btn" id="bSwStart">Começar assistente</button>`;
   } else {
     const P = PART[sw.part];
-    h += `<p class="small"><b>${P.n}</b>: cilindro ${sw.from} ⇄ cilindro ${sw.to}</p>`;
+    h += `<p class="small"><b>${P.n}</b>: ${sw.pairs.map(p => `cilindro ${p[0]} ⇄ cilindro ${p[1]}`).join(' e ')}</p>`;
     if (sw.stage === 1) h += `<p><b>Passo 1:</b> medir as falhas <b>antes</b> de mexer.</p><button class="btn" id="bSwBefore" ${dis}>Rodar teste ANTES</button>`;
     if (sw.stage === 2) h += `<div class="verdict"><strong>Antes da troca</strong>${esc(sw.before?.verdict?.title || '—')}</div>
       <p><b>Passo 2: faça a troca</b></p>
-      <div class="check"><input type="checkbox" id="c1"><label for="c1">Motor <b>desligado</b> e frio o bastante para encostar.</label></div>
-      <div class="check"><input type="checkbox" id="c2"><label for="c2">${sw.part === 'bobina' ? 'Tire a capa plástica de cima do motor (puxa para cima). Solte a trava do conector das duas bobinas, puxe as bobinas para cima e <b>troque uma pela outra</b>.' : sw.part === 'vela' ? 'Tire as bobinas dos dois cilindros, remova as velas com chave de vela (16 mm, longa) e <b>troque de lugar</b>. Aperto: firme, sem exagero (~23 Nm).' : 'Troca de bicos exige despressurizar o combustível e soltar a flauta. Se não tiver experiência, peça a uma oficina para trocar os bicos de lugar.'}</label></div>
+      <div class="check"><input type="checkbox" id="c1"><label for="c1">Motor <b>desligado</b>.</label></div>
+      <div class="check"><input type="checkbox" id="c2"><label for="c2">${sw.part === 'bobina' ? 'Tire a capa plástica de cima do motor. Solte a trava do conector das bobinas, puxe as bobinas para cima e <b>troque de lugar</b> conforme indicado acima.' : sw.part === 'vela' ? 'Tire as bobinas, remova as velas com chave de vela de 16 mm longa e <b>troque de lugar</b>. Aperto firme, sem exagero (~23 Nm).' : 'A troca de bicos exige aliviar a pressão do combustível e soltar a flauta. Sem experiência, peça a uma oficina para trocar os bicos de lugar.'}</label></div>
       <div class="check"><input type="checkbox" id="c3"><label for="c3">Conectores bem encaixados e travados, capa recolocada.</label></div>
-      <p class="small muted">Recomendado: apagar os códigos antes do teste “depois” para ver o resultado limpo. O relatório de antes já fica salvo aqui.</p>
-      <div class="row"><button class="btn secondary" id="bSwClear" ${dis}>Apagar códigos</button><button class="btn" id="bSwAfter" ${dis}>Troquei: rodar teste DEPOIS</button></div>`;
+      <p class="small muted">Recomendado: apagar os códigos antes do teste “depois” para ver o resultado limpo. O resultado de antes já fica salvo.</p>
+      <div class="row"><button class="btn secondary" id="bSwClear" ${dis}>Apagar códigos</button><button class="btn" id="bSwAfter" ${dis}>Troquei: testar DEPOIS</button></div>`;
     if (sw.stage === 3 && sw.verdict) h += `<div class="verdict ${sw.verdict.level}"><strong>${esc(sw.verdict.title)}</strong>${esc(sw.verdict.text)}</div>
       <table class="kv">${(sw.after?.cyls || []).map(c => `<tr><td>Cilindro ${c.c}</td><td>antes ${sw.before?.cyls?.find(x => x.c === c.c)?.delta ?? '—'} → depois <b>${c.delta}</b></td></tr>`).join('')}</table>`;
     h += `<button class="btn secondary" id="bSwReset">Recomeçar assistente</button>`;
   }
   h += `</div>`;
   el.innerHTML = h;
+  bindPlan(el);
   $('#bMis')?.addEventListener('click', () => testMisfire());
+  $('#bContrib')?.addEventListener('click', testContrib);
   $('#bFuel')?.addEventListener('click', testFuel);
-  $('#bSwStart')?.addEventListener('click', swapStart);
+  $('#bSwStart')?.addEventListener('click', () => swapStart());
   $('#bSwBefore')?.addEventListener('click', swapRunBefore);
   $('#bSwAfter')?.addEventListener('click', swapRunAfter);
   $('#bSwClear')?.addEventListener('click', swapClear);
