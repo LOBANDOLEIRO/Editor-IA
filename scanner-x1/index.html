@@ -609,8 +609,44 @@ class ELM {
     }
     return { addr, tries, ok: false, err: last?.err };
   }
+  /* Método 2, modo bruto (ATCAF0): o app monta e lê os quadros CAN byte a byte, sem depender do
+     scanner entender o endereçamento estendido. Continua SÓ LEITURA: o único pedido é 1A 80.
+     Quadro enviado: [endereço do módulo] 02 1A 80 + preenchimento. Resposta: 6xx F1 [PCI] dados… */
+  async bmwRawPrepare() {
+    const ok = r => r && !/\?|ERROR/i.test(r);
+    await this.at('ATCEA');
+    return { caf0: ok(await this.at('ATCAF0')), h1: ok(await this.at('ATH1')), al: ok(await this.at('ATAL')), sh: ok(await this.at('ATSH6F1')) };
+  }
+  async bmwIdentRaw(addr, tries = 3) {
+    const A = hex2(addr), rx = (0x600 + addr).toString(16).toUpperCase();
+    await this.at('ATCRA' + rx);
+    const parse = lines => lines.map(raw => raw.replace(/\s/g, '').toUpperCase()).filter(l => new RegExp('^' + rx + '([0-9A-F]{2})+$').test(l))
+      .map(l => { const b = []; for (let i = 3; i + 1 < l.length; i += 2) b.push(parseInt(l.slice(i, i + 2), 16)); return b; });
+    let last = null;
+    for (let t = 1; t <= tries; t++) {
+      let lines = [];
+      try { lines = await this.send(A + '021A8000000000', 6000); } catch (e) { last = { err: e.message }; continue; }
+      const fr = parse(lines);
+      if (fr.length) {
+        let data = [], len = 0;
+        const take = b => { if (b[0] === 0xF1) b = b.slice(1); const pci = b[0] >> 4;
+          if (pci === 0) { len = b[0] & 0xF; data = b.slice(1, 1 + len); } else if (pci === 1) { len = ((b[0] & 0xF) << 8) | b[1]; data = b.slice(2); } else if (pci === 2) data.push(...b.slice(1)); return pci; };
+        let firstPci = null; for (const b of fr) { const p = take(b); if (firstPci == null) firstPci = p; }
+        // Resposta longa: pede o resto (controle de fluxo) — também é só um pedido para continuar a mesma leitura
+        if (firstPci === 1 && data.length < len) {
+          try { const more = parse(await this.send(A + '30000000000000', 4000)); more.forEach(take); } catch {}
+        }
+        const pos = data[0] === 0x5A, neg = data[0] === 0x7F;
+        return { addr, tries: t, ok: pos || neg, positive: pos, nrc: neg ? data[2] : null, total: len, data, complete: len ? data.length >= len : true, raw: true,
+          ascii: data.slice(2).map(x => x >= 32 && x < 127 ? String.fromCharCode(x) : ' ').join('').replace(/\s+/g, ' ').trim() };
+      }
+      last = { err: lines.join(' | ') || 'sem resposta' };
+      await sleep(400);
+    }
+    return { addr, tries, ok: false, err: last?.err, raw: true };
+  }
   async bmwRestore() {
-    for (const c of ['ATCEA', 'ATFCSM0', 'ATH0', 'ATCRA']) await this.at(c);
+    for (const c of ['ATCEA', 'ATFCSM0', 'ATCAF1', 'ATNL', 'ATH0', 'ATCRA']) await this.at(c);
     if (this.filtered) { await this.at('ATSH7E0'); await this.at('ATCRA7E8'); } else await this.at('ATSH7DF');
   }
   async loadSupported() {
@@ -1925,14 +1961,30 @@ async function testBmw() {
       } else {
         for (const [addr, name] of BMW_MODS) {
           checkCancel();
-          rBody(`<p>Lendo a identificação: <b>${esc(name)}</b> (endereço ${hex2(addr)})…</p><p class="muted small">Até 3 tentativas, 6 s cada.</p>`);
+          rBody(`<p>Método 1 (endereçamento do scanner) · lendo a identificação: <b>${esc(name)}</b> (endereço ${hex2(addr)})…</p><p class="muted small">Até 3 tentativas, 6 s cada.</p>`);
           const r = await elm.bmwIdent(addr); r.name = name; res.mods.push(r);
+        }
+        res.method = 'ATCEA';
+        if (!res.mods.some(m => m.ok)) {
+          // Método 2: modo bruto. Muitos clones aceitam ATCEA mas não sabem receber a resposta da BMW.
+          res.mods1 = res.mods; res.mods = [];
+          rBody('<p class="muted">Método 1 sem resposta. Tentando o método 2 (modo bruto, o app monta os quadros)…</p>');
+          res.prep2 = await elm.bmwRawPrepare();
+          if (res.prep2.caf0) {
+            for (const [addr, name] of BMW_MODS) {
+              checkCancel();
+              rBody(`<p>Método 2 (modo bruto) · lendo a identificação: <b>${esc(name)}</b> (endereço ${hex2(addr)})…</p><p class="muted small">Até 3 tentativas, 6 s cada.</p>`);
+              const r = await elm.bmwIdentRaw(addr); r.name = name; res.mods.push(r);
+            }
+            res.method = 'bruto';
+          } else { res.mods = res.mods1; }
         }
         const dme = res.mods.find(m => m.addr === 0x12), cas = res.mods.find(m => m.addr === 0x40);
         const okN = res.mods.filter(m => m.ok).length;
-        if (dme?.ok && cas?.ok) res.verdict = { level: 'ok', title: 'Scanner compatível! Pronto para avançar.', text: 'Ele conversou com a central do motor e com o CAS no protocolo da BMW. Isso indica que o Deep OBD deve funcionar com ele para registrar a bateria e zerar as adaptações.' + (res.mods.some(m => m.ok && !m.complete) ? ' Atenção: algumas respostas longas vieram incompletas; o scanner pode ter dificuldade com mensagens grandes.' : '') };
+        const how = res.method === 'bruto' ? ' Funcionou no modo bruto (o app monta os quadros), não no modo automático do scanner.' : '';
+        if (dme?.ok && cas?.ok) res.verdict = { level: 'ok', title: 'Scanner compatível! Pronto para avançar.', text: 'Ele conversou com a central do motor e com o CAS no protocolo da BMW. Isso indica que o Deep OBD deve funcionar com ele para registrar a bateria e zerar as adaptações.' + how + (res.mods.some(m => m.ok && !m.complete) ? ' Atenção: algumas respostas longas vieram incompletas; o scanner pode ter dificuldade com mensagens grandes.' : '') };
         else if (okN) res.verdict = { level: 'warn', title: 'Compatível em parte', text: `Respondeu: ${res.mods.filter(m => m.ok).map(m => m.name).join(', ')}. Os outros não responderam. Pode ser um módulo que não responde a esse pedido ou instabilidade do scanner. Repita o teste uma vez; se ficar igual, o Deep OBD pode funcionar só em parte.` };
-        else res.verdict = { level: 'bad', title: 'Nenhum módulo BMW respondeu', text: 'O scanner aceitou os comandos, mas os módulos não responderam no protocolo da BMW. Confira se a ignição está ligada e repita. Se continuar, o scanner provavelmente não serve para as funções BMW (registro de bateria, adaptações).' };
+        else res.verdict = { level: 'bad', title: 'Nenhum módulo BMW respondeu', text: `O app tentou dois jeitos: o endereçamento automático do scanner${res.prep2 ? ' e o modo bruto (montando os quadros)' : ''}${res.prep2 && !res.prep2.caf0 ? ', mas o scanner recusou o modo bruto (ATCAF0)' : ''}. Nenhum módulo respondeu. Com a ignição ligada, isso indica que este scanner não consegue as funções BMW (registro de bateria, adaptações). Copie o registro da aba Conexão e mande para análise antes de concluir.` };
       }
     }
     S.tests.bmw = res; save();
@@ -1949,6 +2001,8 @@ function bmwHTML(r) {
     <table class="kv"><tr><td>Scanner</td><td>${esc(r.ver || '—')}</td></tr>
       ${r.prep ? `<tr><td>Endereço estendido (ATCEA)</td><td><span class="tag ${r.prep.cea ? 'ok' : 'bad'}">${r.prep.cea ? 'aceito' : 'não aceito'}</span></td></tr>
       <tr><td>Controle de fluxo (ATFCSM)</td><td><span class="tag ${r.prep.fcsm ? 'ok' : 'warn'}">${r.prep.fcsm ? 'aceito' : 'não aceito'}</span></td></tr>` : ''}
+      ${r.prep2 ? `<tr><td>Modo bruto (ATCAF0)</td><td><span class="tag ${r.prep2.caf0 ? 'ok' : 'bad'}">${r.prep2.caf0 ? 'aceito' : 'não aceito'}</span></td></tr>` : ''}
+      ${r.method ? `<tr><td>Método usado no resultado</td><td>${r.method === 'bruto' ? 'modo bruto' : 'automático (ATCEA)'}</td></tr>` : ''}
       ${r.mods.map(m => `<tr><td>${esc(m.name)}</td><td><span class="tag ${m.ok ? (m.positive ? 'ok' : 'warn') : 'bad'}">${m.ok ? (m.positive ? 'respondeu' : 'respondeu (recusou: ' + (NRC[m.nrc] || '0x' + hex2(m.nrc || 0)) + ')') : 'sem resposta'}</span>
         ${m.ok && m.ascii ? `<div class="small muted" style="margin-top:4px;word-break:break-all">${esc(m.ascii.slice(0, 60))}</div>` : ''}</td></tr>`).join('')}</table>
     <p class="small muted">“Recusou” também prova que o scanner conversa com o módulo: ele entendeu o pedido e respondeu. A troca completa de mensagens fica no registro abaixo.</p>`;
@@ -2486,7 +2540,8 @@ function buildReport() {
   if (t.bmw) {
     const r = t.bmw;
     L.push(`== COMPATIBILIDADE BMW (${when(r.when)}${r.demo ? ', DEMO' : ''}) – só leitura, pedido 1A 80`);
-    if (r.prep) L.push(`Scanner ${r.ver} | ATCEA ${r.prep.cea ? 'aceito' : 'NÃO aceito'} | ATFCSM ${r.prep.fcsm ? 'aceito' : 'não aceito'}`);
+    if (r.prep) L.push(`Scanner ${r.ver} | ATCEA ${r.prep.cea ? 'aceito' : 'NÃO aceito'} | ATFCSM ${r.prep.fcsm ? 'aceito' : 'não aceito'}${r.prep2 ? ` | ATCAF0 ${r.prep2.caf0 ? 'aceito' : 'NÃO aceito'}` : ''} | método: ${r.method || '-'}`);
+    if (r.mods1) r.mods1.forEach(m => L.push(`  [método 1] ${m.name}: ${m.ok ? 'respondeu' : 'sem resposta (' + (m.err || '') + ')'}`));
     r.mods.forEach(m => L.push(`  ${m.name} (${hex2(m.addr)}): ${m.ok ? (m.positive ? 'respondeu' : 'recusou ' + hex2(m.nrc || 0)) + (m.complete ? '' : ' (incompleta)') + ` em ${m.tries} tentativa(s)` : 'sem resposta (' + (m.err || '') + ')'}${m.ascii ? ' | ' + m.ascii.slice(0, 50) : ''}`));
     L.push('Resultado: ' + (r.verdict?.title || '') + '. ' + (r.verdict?.text || ''));
     L.push('');
