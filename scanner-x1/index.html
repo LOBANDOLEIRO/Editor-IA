@@ -87,11 +87,89 @@ canvas{width:100%;height:170px;display:block;background:var(--surface2);border-r
 .note{background:#172235;border:1px solid #27406a;border-radius:12px;padding:12px;margin-bottom:14px;font-size:14.5px}
 .check{display:flex;gap:10px;align-items:flex-start;margin:8px 0;font-size:15px}
 .check input{width:22px;height:22px;flex:none;margin-top:1px}
+
+/* ===== Visual moderno ===== */
+:root{
+  --bg:#080b10; --surface:#11161e; --surface2:#19202a; --border:#242d3a; --glow:rgba(75,141,250,.35);
+  --accent:#4b8dfa; --accent2:#7c5cff; --cyan:#2dd4ee; --radius:18px;
+}
+html,body{background:radial-gradient(1200px 600px at 50% -200px,#14223b 0%,var(--bg) 60%) fixed,var(--bg)}
+header{background:rgba(12,16,22,.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid rgba(255,255,255,.06)}
+header h1{display:flex;align-items:center;gap:10px;letter-spacing:.2px}
+header h1 .logo{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;box-shadow:0 4px 14px var(--glow)}
+header h1 .logo svg{width:18px;height:18px;stroke:#fff;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.pill{background:var(--surface2);border:1px solid var(--border);padding:5px 11px 5px 9px;border-radius:999px;color:var(--text)}
+.dot{box-shadow:0 0 0 3px rgba(240,84,79,.18)} .dot.on{box-shadow:0 0 0 3px rgba(47,191,113,.2),0 0 10px var(--ok)} .dot.busy{box-shadow:0 0 0 3px rgba(242,182,50,.2)}
+.card{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0)) ,var(--surface);border:1px solid rgba(255,255,255,.07);box-shadow:0 10px 30px rgba(0,0,0,.28)}
+.card h2{font-size:16.5px;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
+.btn{background:linear-gradient(135deg,var(--accent),#3b6fe0);box-shadow:0 6px 18px rgba(75,141,250,.28);transition:transform .08s,filter .2s}
+.btn:active{transform:scale(.98)} .btn.secondary{box-shadow:none} .btn.danger{box-shadow:none} .btn.ok{background:linear-gradient(135deg,#25b46a,#1c8d54);box-shadow:0 6px 18px rgba(47,191,113,.25)}
+nav.tabs{background:rgba(12,16,22,.85);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid rgba(255,255,255,.06)}
+nav.tabs button{position:relative;transition:color .2s}
+nav.tabs button.active::before{content:"";position:absolute;top:0;left:28%;right:28%;height:3px;border-radius:0 0 4px 4px;background:linear-gradient(90deg,var(--accent),var(--cyan));box-shadow:0 0 12px var(--glow)}
+nav.tabs button.active svg{filter:drop-shadow(0 0 6px var(--glow))}
+.tile{background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,.01)),var(--surface2);border:1px solid rgba(255,255,255,.05);border-radius:14px}
+.verdict{border-radius:12px;border-left-width:4px;background:linear-gradient(90deg,rgba(255,255,255,.04),transparent),var(--surface2)}
+.bar{background:#0e131a} .bar>i{background:linear-gradient(90deg,var(--accent),var(--cyan))}
+.runner-card{background:linear-gradient(180deg,#121a26,var(--bg));border-top:1px solid rgba(255,255,255,.08)}
+
+/* ===== Painel ao vivo ===== */
+.lv-top{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.lv-top h2{flex:1;margin:0;font-size:18px}
+.lv-play{width:52px;height:52px;border-radius:50%;border:0;display:grid;place-items:center;cursor:pointer;background:linear-gradient(135deg,var(--ok),#1c8d54);box-shadow:0 6px 20px rgba(47,191,113,.35);flex:none}
+.lv-play.on{background:linear-gradient(135deg,var(--bad),#b8322e);box-shadow:0 6px 20px rgba(240,84,79,.35)}
+.lv-play svg{width:22px;height:22px;fill:#fff}
+.lv-rec{border:1px solid var(--border);background:var(--surface2);color:var(--text);border-radius:999px;padding:9px 14px;font-size:14px;cursor:pointer;flex:none}
+.lv-rec.on{border-color:rgba(240,84,79,.6);color:#ff9b95;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 6px rgba(240,84,79,.12)}}
+.lv-chips{display:flex;gap:8px;flex-wrap:wrap;margin:-2px 0 12px}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:5px 10px;border-radius:999px;background:var(--surface2);border:1px solid var(--border);color:var(--muted)}
+.chip i{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.chip.ok{color:#8ce8b5;border-color:rgba(47,191,113,.35)} .chip.ok i{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.chip.warn{color:#f6d27a;border-color:rgba(242,182,50,.35)} .chip.warn i{background:var(--warn)}
+.chip.bad{color:#ff9b95;border-color:rgba(240,84,79,.4)} .chip.bad i{background:var(--bad)}
+.gauges{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.gauge{position:relative;background:radial-gradient(120px 90px at 50% 60%,rgba(75,141,250,.10),transparent 70%),linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0)),var(--surface);border:1px solid rgba(255,255,255,.07);border-radius:20px;padding:8px 6px 10px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.gauge svg{width:100%;max-width:190px;display:block;margin:0 auto;overflow:visible}
+.gauge .trk{stroke:#1d2633;fill:none;stroke-linecap:round}
+.gauge .val{fill:none;stroke-linecap:round;transition:stroke-dasharray .35s ease,stroke .3s;filter:drop-shadow(0 0 6px currentColor)}
+.gauge .red{fill:none;stroke:rgba(240,84,79,.55);stroke-linecap:butt}
+.gauge .tick{stroke:#3a4656;stroke-width:1.5}
+.gauge .num{position:absolute;left:0;right:0;top:44%;transform:translateY(-50%);font-variant-numeric:tabular-nums}
+.gauge .num b{display:block;font-size:34px;font-weight:800;line-height:1;letter-spacing:-.5px}
+.gauge .num small{display:block;font-size:12px;color:var(--muted);margin-top:3px}
+.gauge .lbl{font-size:12.5px;color:var(--muted);margin-top:-10px;letter-spacing:.3px;text-transform:uppercase}
+.rings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+.ring{position:relative;background:var(--surface);border:1px solid rgba(255,255,255,.07);border-radius:16px;padding:8px 4px 8px;text-align:center}
+.ring svg{width:100%;max-width:78px;display:block;margin:0 auto}
+.ring .num{position:absolute;left:0;right:0;top:34px;font-variant-numeric:tabular-nums;font-weight:750;font-size:15px}
+.ring .num small{font-size:10px;font-weight:500;color:var(--muted);margin-left:1px}
+.ring .lbl{font-size:11px;color:var(--muted);margin-top:-4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ring.na{opacity:.45}
+.mix{margin-top:12px}
+.mixrow{display:grid;grid-template-columns:96px 1fr 62px;align-items:center;gap:10px;margin:10px 0}
+.mixrow .k{font-size:13px;color:var(--muted)} .mixrow .x{text-align:right;font-weight:750;font-variant-numeric:tabular-nums}
+.mbar{position:relative;height:12px;border-radius:999px;background:linear-gradient(90deg,rgba(240,84,79,.25),rgba(242,182,50,.18) 30%,rgba(47,191,113,.22) 40%,rgba(47,191,113,.22) 60%,rgba(242,182,50,.18) 70%,rgba(240,84,79,.25))}
+.mbar::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:rgba(255,255,255,.25)}
+.mbar i{position:absolute;top:50%;width:16px;height:16px;border-radius:50%;transform:translate(-50%,-50%);background:#fff;border:3px solid var(--accent);box-shadow:0 0 10px var(--glow);transition:left .35s ease,border-color .3s;left:50%}
+.mixscale{display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);padding:0 0 0 106px;margin-right:72px}
+.sens{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.sens .tile{position:relative;overflow:hidden;padding:10px 12px 8px}
+.sens .tile .n{display:flex;align-items:center;gap:6px}
+.sens .tile .n i{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
+.sens .tile .n i.ok{background:var(--ok)} .sens .tile .n i.warn{background:var(--warn)} .sens .tile .n i.bad{background:var(--bad)}
+.sens .tile svg.spark{display:block;width:100%;height:26px;margin-top:4px}
+.sens .tile svg.spark polyline{fill:none;stroke:var(--accent);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.sens .tile svg.spark polygon{fill:url(#sg);stroke:none}
+.sec-t{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin:18px 4px 8px}
+.gauge.na{opacity:.5}
+canvas#chart{background:linear-gradient(180deg,#0d131b,#0a0e14);border:1px solid rgba(255,255,255,.05);height:160px}
+@media (max-width:360px){.rings{grid-template-columns:repeat(2,minmax(0,1fr))}.gauge .num b{font-size:28px}}
 </style>
 </head>
 <body>
 <header>
-  <h1>Scanner X1</h1>
+  <h1><span class="logo"><svg viewBox="0 0 24 24"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/><circle cx="12" cy="15" r="1.2"/></svg></span>Scanner X1</h1>
   <span class="pill"><span class="dot" id="dot"></span><span id="statusText">Desconectado</span></span>
 </header>
 
@@ -892,17 +970,20 @@ async function liveLoop() {
   S.live.on = true; renderLive(); wake(true);
   const pids = livePids();
   while (S.live.on && S.connected) {
-    const row = { t: Date.now() };
-    for (const p of pids) {
+    const row = { t: Date.now() }; S.liveCur = row;
+    // rotação e velocidade a cada poucos sensores, para os ponteiros ficarem vivos
+    const fast = [0x0C, 0x0D].filter(has);
+    for (const [i, p] of pids.entries()) {
       if (!S.live.on) break;
       row[p] = await readPid(p).catch(() => null);
-      const el = document.getElementById('lv' + p);
-      if (el) el.innerHTML = `${esc(pidText(p, row[p]))}${PID[p].u && !PID[p].txt ? `<small>${esc(PID[p].u)}</small>` : ''}`;
+      liveSet(p, row[p]);
+      if (i % 5 === 4) for (const f of fast) { const v = await readPid(f).catch(() => null); if (num(v)) { row[f] = v; liveSet(f, v); } }
     }
     if (!S.live.on) break; // linha incompleta: descarta
     S.live.hist.push(row); if (S.live.hist.length > 150) S.live.hist.shift();
     if (S.live.rec) S.live.rows.push(row);
     S.lastLive = row;
+    liveSparks();
     const al = $('#lvAlert'); if (al) al.innerHTML = liveAlerts(row).map(([lv, t]) => `<div class="verdict ${lv}" style="margin:0 0 8px">${esc(t)}</div>`).join('');
     drawChart();
     renderLiveButtons();
@@ -912,20 +993,96 @@ async function liveLoop() {
 function drawChart() {
   const cv = $('#chart'); if (!cv) return;
   const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (!w) return;
   if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(255,255,255,.05)'; g.lineWidth = 1;
+  for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(0, h * i / 4); g.lineTo(w, h * i / 4); g.stroke(); }
   const rows = S.live.hist.slice(-120); if (rows.length < 2) return;
-  const x = i => 8 + (w - 16) * i / 119;
-  g.strokeStyle = '#2a3441'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, h / 2); g.lineTo(w, h / 2); g.stroke();
-  const line = (key, color, lo, hi) => {
-    g.strokeStyle = color; g.lineWidth = 2; g.beginPath(); let st = false;
-    rows.forEach((r, i) => { const v = r[key]; if (!num(v)) { st = false; return; } const y = h - 8 - (h - 16) * (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo); st ? g.lineTo(x(i), y) : g.moveTo(x(i), y); st = true; });
-    g.stroke();
+  const x = i => 6 + (w - 12) * i / Math.max(1, rows.length - 1);
+  const yOf = (v, lo, hi) => h - 8 - (h - 16) * (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo);
+  const line = (key, color, lo, hi, fill) => {
+    const pts = rows.map((r, i) => num(r[key]) ? [x(i), yOf(r[key], lo, hi)] : null).filter(Boolean);
+    if (pts.length < 2) return;
+    if (fill) { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, fill); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.beginPath(); g.moveTo(pts[0][0], h); pts.forEach(p => g.lineTo(p[0], p[1])); g.lineTo(pts[pts.length - 1][0], h); g.closePath(); g.fill(); }
+    g.strokeStyle = color; g.lineWidth = 2.2; g.lineJoin = 'round'; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke();
   };
-  line(0x0C, '#94a3b4', 0, 4000);
+  line(0x0C, '#7c8aa0', 0, 4000, 'rgba(124,92,255,.22)');
   line(0x06, '#4b8dfa', -25, 25);
   line(0x07, '#f2b632', -25, 25);
 }
+
+/* ---------- Medidores do painel ao vivo ---------- */
+const GA = 270, GS = 135; // arco de 270°, começando em 135° (embaixo à esquerda)
+function arcPath(cx, cy, r, a0, a1) {
+  const p = a => [cx + r * Math.cos(a * Math.PI / 180), cy + r * Math.sin(a * Math.PI / 180)];
+  const [x0, y0] = p(a0), [x1, y1] = p(a1);
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
+}
+const LVG = {
+  rpm: { p: 0x0C, n: 'Rotação', u: 'rpm', min: 0, max: 7000, red: 6300, d: 0, big: true, ticks: 7 },
+  spd: { p: 0x0D, n: 'Velocidade', u: 'km/h', min: 0, max: 220, d: 0, big: true, ticks: 11 },
+  ect: { p: 0x05, n: 'Motor', u: '°C', min: 40, max: 130, d: 0, z: v => v >= 115 ? 'bad' : v >= 108 ? 'warn' : v < 70 ? 'cold' : 'ok' },
+  oil: { p: 0x5C, n: 'Óleo', u: '°C', min: 40, max: 150, d: 0, z: v => v >= 135 ? 'bad' : v >= 125 ? 'warn' : v < 70 ? 'cold' : 'ok' },
+  bat: { p: 0x42, n: 'Bateria', u: 'V', min: 10, max: 16, d: 1, z: v => { const on = num(S.lastLive?.[0x0C]) && S.lastLive[0x0C] > 500; return v > 15.2 ? 'bad' : on ? (v < 13.2 ? 'warn' : 'ok') : (v < 12.2 ? 'warn' : 'ok'); } },
+  load: { p: 0x04, n: 'Carga', u: '%', min: 0, max: 100, d: 0, z: () => 'acc' },
+};
+const ZC = { ok: '#2fbf71', warn: '#f2b632', bad: '#f0544f', cold: '#2dd4ee', acc: '#4b8dfa' };
+function gaugeHTML(k) {
+  const G = LVG[k], big = !!G.big, size = big ? 120 : 80, c = size / 2, r = big ? 50 : 32, sw = big ? 10 : 7;
+  let ticks = '';
+  if (big) for (let i = 0; i <= G.ticks; i++) { const a = (GS + GA * i / G.ticks) * Math.PI / 180; ticks += `<line class="tick" x1="${(c + (r + 9) * Math.cos(a)).toFixed(1)}" y1="${(c + (r + 9) * Math.sin(a)).toFixed(1)}" x2="${(c + (r + 13) * Math.cos(a)).toFixed(1)}" y2="${(c + (r + 13) * Math.sin(a)).toFixed(1)}"/>`; }
+  const red = G.red ? `<path class="red" stroke-width="${sw}" d="${arcPath(c, c, r, GS + GA * (G.red - G.min) / (G.max - G.min), GS + GA)}"/>` : '';
+  const na = !has(G.p);
+  const svg = `<svg viewBox="${big ? '-6 -6 132 118' : '0 0 80 72'}">${ticks}<path class="trk" stroke-width="${sw}" d="${arcPath(c, c, r, GS, GS + GA)}"/>${red}
+    <path class="val" id="gv_${k}" stroke-width="${sw}" pathLength="100" stroke-dasharray="0 100" d="${arcPath(c, c, r, GS, GS + GA)}"/></svg>`;
+  return big ? `<div class="gauge${na ? ' na' : ''}">${svg}<div class="num"><b id="gn_${k}">—</b><small>${esc(G.u)}</small></div><div class="lbl">${esc(G.n)}</div></div>`
+    : `<div class="ring${na ? ' na' : ''}">${svg}<div class="num" id="gn_${k}">—</div><div class="lbl">${esc(G.n)}${na ? ' · n/d' : ''}</div></div>`;
+}
+function setGauge(k, v) {
+  const G = LVG[k], arc = document.getElementById('gv_' + k), nb = document.getElementById('gn_' + k);
+  if (!arc || !nb) return;
+  if (!num(v)) { arc.setAttribute('stroke-dasharray', '0 100'); nb.innerHTML = '—'; return; }
+  const pct = Math.max(0, Math.min(100, 100 * (v - G.min) / (G.max - G.min)));
+  const z = G.z ? G.z(v) : (G.red && v >= G.red ? 'bad' : 'acc');
+  arc.setAttribute('stroke-dasharray', `${pct.toFixed(1)} 100`); arc.style.stroke = ZC[z]; arc.style.color = ZC[z];
+  nb.innerHTML = G.big ? fmt(v, G.d) : `${fmt(v, G.d)}<small>${esc(G.u)}</small>`;
+  if (G.big) nb.style.color = z === 'bad' ? ZC.bad : '';
+}
+function setMix(id, v) {
+  const m = document.getElementById('mx_' + id), x = document.getElementById('mxv_' + id); if (!m || !x) return;
+  if (!num(v)) { x.textContent = '—'; return; }
+  const a = Math.abs(v), z = a > 15 ? 'bad' : a > 10 ? 'warn' : 'ok';
+  m.style.left = (50 + Math.max(-25, Math.min(25, v)) * 2) + '%'; m.style.borderColor = ZC[z];
+  x.textContent = sgn(v, 1) + '%'; x.style.color = ZC[z];
+}
+const LV_MAIN = new Set([0x0C, 0x0D, 0x05, 0x5C, 0x42, 0x04, 0x06, 0x07]);
+function sensZone(p, v) {
+  if (!num(v)) return '';
+  if (p === 0x10) return S.lastLive?.[0x0C] < 1000 ? (v > 5 || v < 1.8 ? 'warn' : 'ok') : '';
+  if (p === 0x24 || p === 0x34) return Math.abs(v - 1) > 0.05 ? 'warn' : 'ok';
+  if (p === 0x03) return v === 2 ? 'ok' : v === 8 || v === 16 ? 'bad' : 'warn';
+  if (p === 0x3C) return v > 900 ? 'warn' : 'ok';
+  if (p === 0x2F) return v < 12 ? 'warn' : 'ok';
+  return '';
+}
+function sparkSVG(p) {
+  const vals = S.live.hist.slice(-40).map(r => r[p]).filter(num);
+  if (vals.length < 2) return '';
+  let lo = Math.min(...vals), hi = Math.max(...vals); if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+  const pts = vals.map((v, i) => `${(100 * i / (vals.length - 1)).toFixed(1)},${(24 - 22 * (v - lo) / (hi - lo)).toFixed(1)}`);
+  return `<polygon points="0,26 ${pts.join(' ')} 100,26"/><polyline points="${pts.join(' ')}"/>`;
+}
+function liveSet(p, v) {
+  for (const [k, G] of Object.entries(LVG)) if (G.p === p) setGauge(k, v);
+  if (p === 0x06) setMix('s', v);
+  if (p === 0x07) setMix('l', v);
+  if (p === 0x06 || p === 0x07) { const r = S.liveCur || {}; const t = num(r[0x06]) && num(r[0x07]) ? r[0x06] + r[0x07] : null; setMix('t', t); }
+  if (p === 0x03) { const c = document.getElementById('chipLoop'); if (c) { const z = sensZone(p, v) || 'warn'; c.className = 'chip ' + z; c.innerHTML = `<i></i>${esc(num(v) ? (FUEL_STATUS[v] || 'Mistura: ' + v) : 'Mistura: —')}`; } }
+  const el = document.getElementById('lv' + p);
+  if (el) { el.innerHTML = `${esc(pidText(p, v))}${num(v) && PID[p].u && !PID[p].txt ? `<small>${esc(PID[p].u)}</small>` : ''}`; const d = document.getElementById('lvd' + p); if (d) d.className = sensZone(p, v); }
+}
+function liveSparks() { for (const p of livePids()) { const s = document.getElementById('lvs' + p); if (s) s.innerHTML = sparkSVG(p); } }
 function exportCSV() {
   const rows = S.live.rows; if (!rows.length) { alert('Nada gravado ainda. Toque em “Gravar” enquanto a leitura ao vivo roda.'); return; }
   const pids = livePids();
@@ -2133,14 +2290,26 @@ function renderLive() {
   const el = $('#tab-live');
   if (!S.connected) { el.innerHTML = `<div class="card"><h2>Ao vivo</h2><p class="muted">Conecte o scanner para ver os sensores em tempo real.</p></div>`; return; }
   const pids = livePids();
-  if (S.live.on && $('#chart')) { $('#bLive').textContent = 'Parar'; return; }
-  el.innerHTML = `<div class="card"><h2>Sensores ao vivo</h2>
-    <div class="row"><button class="btn" id="bLive">${S.live.on ? 'Parar' : 'Iniciar'}</button><button class="btn secondary" id="bRec">${S.live.rec ? '■ Gravando (<span id="recCount">' + S.live.rows.length + '</span>)' : '● Gravar'}</button></div>
-    <canvas id="chart"></canvas>
-    <div class="legend"><span style="--c:#4b8dfa">Correção curta</span><span style="--c:#f2b632">Correção longa</span><span style="--c:#94a3b4">Rotação</span></div>
-  </div>
-  <div id="lvAlert">${S.lastLive ? liveAlerts(S.lastLive).map(([lv, t]) => `<div class="verdict ${lv}" style="margin:0 0 8px">${esc(t)}</div>`).join('') : ''}</div>
-  <div class="tiles">${pids.map(p => { const v = S.lastLive?.[p]; return `<div class="tile"><div class="n">${esc(PID[p].n)}</div><div class="v${PID[p].txt ? ' t' : ''}" id="lv${p}">${esc(pidText(p, v))}${num(v) && PID[p].u && !PID[p].txt ? `<small>${esc(PID[p].u)}</small>` : ''}</div></div>`; }).join('')}</div>
+  if (S.live.on && $('#chart')) { const b = $('#bLive'); if (b) { b.classList.add('on'); b.innerHTML = '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>'; } return; }
+  const rest = pids.filter(p => !LV_MAIN.has(p));
+  const hasMix = has(0x06) || has(0x07);
+  el.innerHTML = `<div class="lv-top"><h2>Painel ao vivo</h2>
+      <button class="lv-rec${S.live.rec ? ' on' : ''}" id="bRec">${S.live.rec ? '■ Gravando (<span id="recCount">' + S.live.rows.length + '</span>)' : '● Gravar'}</button>
+      <button class="lv-play${S.live.on ? ' on' : ''}" id="bLive" aria-label="${S.live.on ? 'Parar' : 'Iniciar'}">${S.live.on ? '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>'}</button></div>
+    ${has(0x03) ? `<div class="lv-chips"><span class="chip" id="chipLoop"><i></i>Mistura: —</span></div>` : ''}
+    <div class="gauges">${gaugeHTML('rpm')}${gaugeHTML('spd')}</div>
+    <div class="rings">${gaugeHTML('ect')}${gaugeHTML('oil')}${gaugeHTML('bat')}${gaugeHTML('load')}</div>
+    <div id="lvAlert" style="margin-top:12px">${S.lastLive ? liveAlerts(S.lastLive).map(([lv, t]) => `<div class="verdict ${lv}" style="margin:0 0 8px">${esc(t)}</div>`).join('') : ''}</div>
+    ${hasMix ? `<div class="card mix"><h2>Correção de combustível</h2>
+      ${[['s', 'Curta (STFT)'], ['l', 'Longa (LTFT)'], ['t', 'Total']].map(([id, n]) => `<div class="mixrow"><span class="k">${n}</span><div class="mbar"><i id="mx_${id}"></i></div><span class="x" id="mxv_${id}">—</span></div>`).join('')}
+      <div class="mixscale"><span>−25% rica</span><span>0</span><span>pobre +25%</span></div>
+      <p class="small muted" style="margin-bottom:0">Faixa verde (−10% a +10%) é o normal. Negativo: a central está tirando combustível (mistura rica).</p></div>` : ''}
+    <div class="card" style="padding-bottom:10px"><h2>Histórico</h2>
+      <canvas id="chart"></canvas>
+      <div class="legend"><span style="--c:#4b8dfa">Correção curta</span><span style="--c:#f2b632">Correção longa</span><span style="--c:#7c5cff">Rotação</span></div></div>
+    ${rest.length ? `<div class="sec-t">Outros sensores</div>
+    <svg width="0" height="0" style="position:absolute"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b8dfa" stop-opacity=".35"/><stop offset="1" stop-color="#4b8dfa" stop-opacity="0"/></linearGradient></defs></svg>
+    <div class="sens">${rest.map(p => { const v = S.lastLive?.[p]; return `<div class="tile"><div class="n"><i id="lvd${p}" class="${sensZone(p, v)}"></i>${esc(PID[p].n)}</div><div class="v${PID[p].txt ? ' t' : ''}" id="lv${p}">${esc(pidText(p, v))}${num(v) && PID[p].u && !PID[p].txt ? `<small>${esc(PID[p].u)}</small>` : ''}</div><svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" id="lvs${p}">${sparkSVG(p)}</svg></div>`; }).join('')}</div>` : ''}
   <div class="card" style="margin-top:14px"><p class="small muted">Referências no motor quente em marcha lenta: correção curta + longa entre −10% e +10%; controle da mistura em “malha fechada”; sonda dianteira perto de λ 1,00 (ou oscilando entre 0,1 e 0,9 V, se for de tensão); sonda traseira quase parada entre 0,5 e 0,8 V; medidor de ar por volta de 2 a 4,5 g/s; rotação estável (±25 rpm); temperatura do motor 85–110 °C (o termostato da BMW varia de propósito); bateria 13,2–14,8 V com o motor ligado.</p>
     <button class="btn secondary" id="bCsv">Baixar gravação (.csv) – ${S.live.rows.length} linhas</button></div>
   <div class="card"><h2>O que o OBD genérico não mostra</h2>
@@ -2154,10 +2323,11 @@ function renderLive() {
   $('#bLive').onclick = () => { if (S.live.on) stopLive(); else liveLoop(); };
   $('#bRec').onclick = () => { S.live.rec = !S.live.rec; if (S.live.rec) S.live.rows = []; renderLiveButtons(); };
   $('#bCsv').onclick = exportCSV;
+  if (S.lastLive) { S.liveCur = S.lastLive; for (const p of pids) liveSet(p, S.lastLive[p]); }
   drawChart();
 }
 function renderLiveButtons() {
-  const b = $('#bRec'); if (b) b.innerHTML = S.live.rec ? '■ Gravando (<span id="recCount">' + S.live.rows.length + '</span>)' : '● Gravar';
+  const b = $('#bRec'); if (b) { b.innerHTML = S.live.rec ? '■ Gravando (<span id="recCount">' + S.live.rows.length + '</span>)' : '● Gravar'; b.classList.toggle('on', S.live.rec); }
   const c = $('#bCsv'); if (c) c.textContent = `Baixar gravação (.csv) – ${S.live.rows.length} linhas`;
 }
 
