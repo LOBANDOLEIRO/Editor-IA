@@ -226,13 +226,17 @@ class DemoTransport {
     this.counts = [0, 0, 0, 0]; this.ewma = [11, 0, 14, 0];
     this.stored = ['P0301', 'P0303']; this.pending = ['P0301', 'P0303']; this.cleared = false;
     this.sup = new Set([0x01,0x03,0x04,0x05,0x06,0x07,0x0C,0x0D,0x0E,0x0F,0x10,0x11,0x13,0x15,0x1C,0x1F,0x20,
-                        0x21,0x24,0x2F,0x30,0x31,0x33,0x3C,0x40,0x42,0x44,0x46]);
+                        0x21,0x24,0x2F,0x30,0x31,0x33,0x3C,0x40,0x42,0x44,0x46,0x49,0x5C]);
+    this.speed = 0; this.accelOn = false;
   }
   async connect() { await sleep(300); log('DEMO', 'Modo demonstração: simulando um X1 2013 com falha nos cilindros 1 e 3'); }
   disconnect() { this.onDisconnect(); }
   tick() {
     const now = Date.now(), dt = (now - this.last) / 1000; this.last = now;
     this.rpm += (this.targetRpm - this.rpm) * Math.min(1, dt * 1.5);
+    const k = FAST ? 5 : 1; // acelerada simulada: ~10,8 s de 0 a 100 km/h (5x mais rápido nos testes automáticos)
+    this.speed = this.accelOn ? this.speed + dt * k * (12 - 0.05 * this.speed) : Math.max(0, this.speed - dt * k * 6);
+    if (this.accelOn) this.rpm = 2200 + (this.speed % 45) * 80;
     for (const b of this.bad) {
       this.acc[b - 1] += (this.rpm < 1300 ? 0.9 : 0.3) * dt;
       while (this.acc[b - 1] >= 1) { this.acc[b - 1] -= 1; this.counts[b - 1]++; }
@@ -271,7 +275,9 @@ class DemoTransport {
       case 0x06: { const mf = this.bad.length && idle && Math.random() < .3 ? 7 : 0; return [Math.round(128 + ((idle ? 6 : 1) + n(3) + mf) * 1.28)]; }
       case 0x07: return [Math.round(128 + (idle ? 12 : 3) * 1.28)];
       case 0x0C: { const off = this.unplugged && !this.bad.includes(this.unplugged); return w(Math.max(0, Math.round((this.rpm - (off ? 150 : 0) + n(off ? 90 : idle && this.bad.length ? 30 : 15)) * 4))); }
-      case 0x0D: return [0];
+      case 0x0D: return [Math.min(255, Math.round(this.speed))];
+      case 0x49: return [Math.round((this.accelOn || this.targetRpm > 1500 ? 78 : 14) * 2.55)];
+      case 0x5C: return [Math.round(Math.min(98, 70 + (Date.now() - this.t0) / 10000)) + 40];
       case 0x0E: return [Math.round(((idle ? 8 : 24) + n(2) + 64) * 2)];
       case 0x0F: return [72];
       case 0x10: return this.mafOff ? [0, 0] : w(Math.round(((idle ? 3.2 : 9.6) + n(.2)) * 100));
@@ -293,7 +299,20 @@ class DemoTransport {
     }
     return null;
   }
+  static isoTp(id, bytes) { // quadros CAN com cabeçalho, como o ELM mostra com ATH1
+    const h = b => b.map(hex2).join('');
+    if (bytes.length <= 7) { const f = [bytes.length, ...bytes]; while (f.length < 8) f.push(0); return id + h(f); }
+    const out = [id + h([0x10 | (bytes.length >> 8), bytes.length & 255, ...bytes.slice(0, 6)])];
+    for (let i = 6, k = 1; i < bytes.length; i += 7, k++) { const p = bytes.slice(i, i + 7); while (p.length < 7) p.push(0); out.push(id + h([0x20 | (k & 15), ...p])); }
+    return out.join('\r');
+  }
   respond(c) {
+    if (c === 'ATH1') { this.hdr = true; return 'OK'; }
+    if (c === 'ATH0') { this.hdr = false; return 'OK'; }
+    if (this.hdr && (c === '03' || c === '07' || c === '0A')) {
+      const list = c === '03' ? this.stored : c === '07' ? this.pending : [], m = parseInt(c, 16) + 0x40;
+      return DemoTransport.isoTp('7E8', [m, list.length, ...list.flatMap(DemoTransport.enc)]) + '\r' + DemoTransport.isoTp('7E9', [m, 0]);
+    }
     if (c.startsWith('AT')) {
       if (c === 'ATZ') return '\rELM327 v1.5';
       if (c === 'ATI') return 'ELM327 v1.5';
@@ -409,15 +428,51 @@ class ELM {
     this.isCAN = ['6', '7', '8', '9'].includes(proto);
     const pname = await this.at('ATDP');
     // Fala só com a central do motor (7E0/7E8) para evitar respostas misturadas do câmbio
+    this.filtered = false; this.proto = proto;
     if (proto === '6' || proto === '8') {
       await this.at('ATSH7E0'); await this.at('ATCRA7E8');
       const t = await this.req('0100', 5000);
       if (!t.frames.some(f => f[0] === 0x41)) {
         log('i', 'Filtro 7E8 não funcionou; voltando ao modo geral');
         await this.at('ATCRA'); await this.at('ATAR'); await this.at('ATSH7DF');
-      }
+      } else this.filtered = true;
     }
     return { ver, volt, proto: pname || ('protocolo ' + proto) };
+  }
+  // Lê os códigos de todos os módulos OBD que respondem (motor 7E8, câmbio 7E9…), com cabeçalho para saber quem é quem
+  async readAllModules() {
+    if (!(this.proto === '6' || this.proto === '8')) return null;
+    const NAMES = { '7E8': 'Motor (DME)', '7E9': 'Câmbio (EGS)', '7EA': 'Módulo 7EA', '7EB': 'Módulo 7EB' };
+    const mods = {};
+    try {
+      await this.at('ATH1'); await this.at('ATCRA'); await this.at('ATSH7DF');
+      for (const [mode, key] of [[3, 'stored'], [7, 'pending'], [0x0A, 'permanent']]) {
+        let lines = [];
+        try { lines = await this.send(hex2(mode), 8000); } catch { continue; }
+        const buf = {};
+        for (const raw of lines) {
+          const l = raw.replace(/\s/g, '').toUpperCase();
+          if (!/^7E[89A-F]([0-9A-F]{2})+$/.test(l)) continue;
+          const id = l.slice(0, 3), b = []; for (let i = 3; i + 1 < l.length; i += 2) b.push(parseInt(l.slice(i, i + 2), 16));
+          const pci = b[0] >> 4, B = buf[id] || (buf[id] = { len: 0, data: [] });
+          if (pci === 0) { B.len = b[0] & 0xF; B.data = b.slice(1, 1 + B.len); }
+          else if (pci === 1) { B.len = ((b[0] & 0xF) << 8) | b[1]; B.data = b.slice(2); }
+          else if (pci === 2) B.data.push(...b.slice(1));
+        }
+        for (const [id, B] of Object.entries(buf)) {
+          const d = B.data.slice(0, B.len || B.data.length);
+          if (d[0] !== mode + 0x40) continue;
+          const m = mods[id] || (mods[id] = { id, name: NAMES[id] || 'Módulo ' + id, stored: [], pending: [], permanent: [] });
+          const pairs = d.slice(2);
+          for (let i = 0; i + 1 < pairs.length; i += 2) if (pairs[i] || pairs[i + 1]) m[key].push(decodeDTC(pairs[i], pairs[i + 1]));
+          m[key] = [...new Set(m[key])];
+        }
+      }
+    } finally {
+      await this.at('ATH0');
+      if (this.filtered) { await this.at('ATSH7E0'); await this.at('ATCRA7E8'); }
+    }
+    return Object.values(mods).sort((a, b) => a.id.localeCompare(b.id));
   }
   async loadSupported() {
     // Mais de um módulo (motor, câmbio…) pode responder. Junta as listas de todos,
@@ -471,8 +526,24 @@ const PID = {
   0x42: { n: 'Tensão (bateria)', u: 'V', d: 2, f: d => (d[0] * 256 + d[1]) / 1000 },
   0x44: { n: 'Lambda pedido', u: 'λ', d: 3, f: d => (d[0] * 256 + d[1]) * 2 / 65536 },
   0x46: { n: 'Temp. ambiente', u: '°C', d: 0, f: d => d[0] - 40 },
+  0x49: { n: 'Pedal do acelerador', u: '%', d: 0, f: d => d[0] * 100 / 255 },
+  0x5C: { n: 'Temp. do óleo', u: '°C', d: 0, f: d => d[0] - 40 },
 };
-const LIVE_PIDS = [0x0C, 0x05, 0x06, 0x07, 0x24, 0x34, 0x14, 0x15, 0x44, 0x04, 0x0E, 0x10, 0x11, 0x0F, 0x42, 0x03];
+const LIVE_PIDS = [0x0C, 0x0D, 0x05, 0x5C, 0x42, 0x0F, 0x46, 0x04, 0x49, 0x11, 0x06, 0x07, 0x24, 0x34, 0x14, 0x15, 0x44, 0x10, 0x0E, 0x2F, 0x3C, 0x03];
+// Alertas do painel ao vivo: [nível, texto]
+function liveAlerts(r) {
+  const A = [], rpm = r[0x0C], on = num(rpm) && rpm > 500;
+  if (num(r[0x05]) && r[0x05] >= 115) A.push(['bad', `Motor a ${fmt(r[0x05], 0)} °C: superaquecendo. Pare assim que puder e desligue o motor.`]);
+  else if (num(r[0x05]) && r[0x05] >= 108) A.push(['warn', `Motor a ${fmt(r[0x05], 0)} °C: quente. A BMW trabalha até ~110 °C, mas fique de olho.`]);
+  if (num(r[0x5C]) && r[0x5C] >= 135) A.push(['warn', `Óleo a ${fmt(r[0x5C], 0)} °C: muito quente. Alivie o ritmo.`]);
+  if (on && num(r[0x42]) && r[0x42] < 13.2) A.push(['warn', `Bateria a ${fmt(r[0x42], 1)} V com o motor ligado: o alternador não está carregando direito (normal 13,8 a 14,8 V).`]);
+  if (num(r[0x42]) && r[0x42] > 15.2) A.push(['bad', `Tensão de ${fmt(r[0x42], 1)} V: alta demais. Regulador do alternador com defeito pode danificar módulos.`]);
+  if (!on && num(r[0x42]) && r[0x42] > 3 && r[0x42] < 12.2) A.push(['warn', `Bateria a ${fmt(r[0x42], 1)} V parada: descarregada ou fraca (boa fica perto de 12,6 V).`]);
+  const tot = num(r[0x06]) && num(r[0x07]) ? r[0x06] + r[0x07] : null;
+  if (on && num(tot) && Math.abs(tot) > 15) A.push(['warn', `Correção de combustível ${sgn(tot)}%: mistura ${tot < 0 ? 'rica' : 'pobre'}. Veja o plano “mistura e sondas” na aba Testes.`]);
+  if (num(r[0x3C]) && r[0x3C] > 900) A.push(['warn', `Catalisador a ${fmt(r[0x3C], 0)} °C: muito quente (falha de ignição ou mistura rica?).`]);
+  return A;
+}
 const has = p => S.supported.has(p);
 function frontO2() { return [0x24, 0x34, 0x14].find(has) ?? null; }
 function livePids() {
@@ -517,6 +588,17 @@ const DTC = {
   P2177: 'Mistura pobre fora da marcha lenta', P2178: 'Mistura rica fora da marcha lenta', P2187: 'Mistura pobre em marcha lenta', P2188: 'Mistura rica em marcha lenta',
   P2195: 'Sonda dianteira indicando pobre (desvio)', P2196: 'Sonda dianteira indicando rica (desvio)', P2270: 'Sonda traseira travada em pobre', P2271: 'Sonda traseira travada em rica',
   U0100: 'Sem comunicação com a central do motor', U0101: 'Sem comunicação com a central do câmbio',
+  U0121: 'Sem comunicação com o módulo do ABS', U0140: 'Sem comunicação com o módulo da carroceria', U0155: 'Sem comunicação com o painel de instrumentos',
+  P0217: 'Motor superaquecido', P0219: 'Rotação acima do limite', P0480: 'Ventoinha do radiador – circuito', P0500: 'Sensor de velocidade do veículo',
+  P0560: 'Tensão do sistema – fora da faixa', P0597: 'Termostato elétrico – circuito aberto', P0598: 'Termostato elétrico – sinal baixo', P0599: 'Termostato elétrico – sinal alto',
+  P0688: 'Relé principal da central – circuito', P0335: 'Sensor de rotação do virabrequim – circuito',
+  P0705: 'Sensor da posição da alavanca do câmbio', P0710: 'Sensor de temperatura do óleo do câmbio', P0711: 'Temperatura do óleo do câmbio – fora da faixa',
+  P0715: 'Sensor de rotação da turbina (entrada do câmbio)', P0717: 'Rotação da turbina – sem sinal', P0720: 'Sensor de rotação de saída do câmbio',
+  P0729: 'Relação errada na 6ª marcha', P0730: 'Relação de marcha incorreta (patinação)', P0731: 'Relação errada na 1ª marcha', P0732: 'Relação errada na 2ª marcha',
+  P0733: 'Relação errada na 3ª marcha', P0734: 'Relação errada na 4ª marcha', P0735: 'Relação errada na 5ª marcha', P0736: 'Relação errada na ré',
+  P0740: 'Embreagem do conversor de torque – circuito', P0741: 'Embreagem do conversor de torque – patinando ou travada desligada', P0742: 'Embreagem do conversor – travada ligada',
+  P0750: 'Solenoide de troca A', P0755: 'Solenoide de troca B', P0760: 'Solenoide de troca C', P0765: 'Solenoide de troca D', P0770: 'Solenoide de troca E',
+  P0775: 'Solenoide de controle de pressão B', P0780: 'Falha na troca de marcha', P0796: 'Solenoide de controle de pressão C',
 };
 for (let i = 1; i <= 8; i++) {
   DTC['P030' + i] = `Falha de ignição no cilindro ${i}`;
@@ -569,6 +651,84 @@ function codeInfo(code) {
   if (code === 'P0313') hint = 'Falha de ignição com o tanque quase vazio. Abasteça e veja se some; se continuar, trate como falha de ignição comum.';
   return { desc, hint, sev };
 }
+/* O que é, causas prováveis no X1 (N46) e se dá para rodar.
+   urg: 'para' = pare assim que puder · 'logo' = resolva logo, rode com cuidado · 'ok' = pode rodar normalmente */
+const DETAIL = [
+  [/^P030[1-8]$/, c => ({ what: `A central detectou combustão falhando no cilindro ${c[4]}.`, causes: ['Bobina de ignição desse cilindro', 'Vela gasta ou suja de óleo', 'Óleo no poço da vela (junta da tampa de válvulas)', 'Bico injetor sujo ou gotejando', 'Tensão baixa da bateria/alternador (faísca fraca)', 'Compressão baixa (menos comum)'], urg: 'logo', urgTxt: 'Pode rodar com cuidado. Se a luz de injeção PISCAR, alivie o pé e pare: o catalisador pode derreter.' })],
+  [/^P0300$/, () => ({ what: 'Falhas de ignição em vários cilindros ou sem cilindro definido.', causes: ['Entrada falsa de ar (respiro do cárter, juntas do coletor)', 'Pressão de combustível baixa', 'Tensão baixa (bateria/alternador)', 'Valvetronic desregulado', 'Combustível ruim'], urg: 'logo', urgTxt: 'Rode com cuidado. Luz piscando: pare.' })],
+  [/^P035[1-8]$/, c => ({ what: `A central viu problema elétrico na bobina do cilindro ${c[4]}.`, causes: ['Conector solto ou oxidado', 'Fio do chicote partido', 'Bobina queimada'], urg: 'logo', urgTxt: 'Normalmente vem junto com falha de ignição. Resolva logo.' })],
+  [/^P020[1-8]$/, c => ({ what: `A central viu problema elétrico no bico injetor do cilindro ${c[4]}.`, causes: ['Conector do bico', 'Chicote', 'Bico com bobina interna aberta ou em curto'], urg: 'logo', urgTxt: 'O cilindro pode ficar sem combustível. Resolva logo.' })],
+  [/^P017[13]$|^P2187$|^P2177$/, () => ({ what: 'Mistura pobre: a central está colocando combustível a mais e chegou ao limite.', causes: ['Entrada falsa de ar (respiro do cárter na tampa de válvulas, tampa do óleo, juntas do coletor e da DISA)', 'Medidor de ar sujo ou paralelo', 'Bomba ou filtro de combustível fracos', 'Bicos entupidos'], urg: 'logo', urgTxt: 'Pode rodar, mas mistura pobre esquenta o motor. Resolva logo.' })],
+  [/^P017[24]$|^P2188$|^P2178$/, () => ({ what: 'Mistura rica: a central está tirando combustível e chegou ao limite.', causes: ['Válvula de purga do cânister travada aberta', 'Bico gotejando', 'Gasolina no óleo (muitos trajetos curtos)', 'Medidor de ar lendo a mais', 'Pressão de combustível alta', 'Sonda dianteira desviada'], urg: 'logo', urgTxt: 'Pode rodar com cuidado. Mistura rica por muito tempo estraga o catalisador e dilui o óleo.' })],
+  [/^P001[0-5]$/, () => ({ what: 'O VANOS (variação do comando de válvulas) não está seguindo o que a central pede.', causes: ['Óleo baixo ou velho', 'Solenoide do VANOS sujo ou com defeito', 'Corrente de comando esticada (N46 tem fama disso)'], urg: 'logo', urgTxt: 'Confira o nível do óleo hoje. Barulho de corrente na partida a frio: leve logo à oficina.' })],
+  [/^P001[67]$/, () => ({ what: 'A posição do comando não bate com a do virabrequim.', causes: ['Corrente de comando esticada ou pulou dente', 'Sensor do comando ou do virabrequim', 'VANOS travado'], urg: 'para', urgTxt: 'Se for a corrente, ela pode pular e causar dano grave no motor. Evite rodar até verificar.' })],
+  [/^P0030$|^P0036$|^P0135$|^P0141$/, () => ({ what: 'O aquecimento interno da sonda lambda falhou.', causes: ['Fusível do aquecimento das sondas', 'Conector ou chicote da sonda', 'Sonda com resistência interna queimada'], urg: 'ok', urgTxt: 'Pode rodar. A mistura fica pior com o motor frio.' })],
+  [/^P004[01]$/, () => ({ what: 'Os sinais das sondas não batem com o esperado (parecem trocados).', causes: ['Conectores da sonda dianteira e traseira invertidos', 'Chicote trocado após serviço no escapamento', 'Sonda com defeito'], urg: 'ok', urgTxt: 'Pode rodar. A mistura pode ficar errada.' })],
+  [/^P01[3-5]\d$/, () => ({ what: 'Problema no sinal de uma sonda lambda.', causes: ['Sonda envelhecida ou contaminada', 'Aquecimento da sonda', 'Vazamento no escapamento antes da sonda', 'Chicote ou conector'], urg: 'ok', urgTxt: 'Pode rodar, mas o consumo e a mistura pioram.' })],
+  [/^P010[0-3]$/, () => ({ what: 'O sinal do medidor de massa de ar está fora do esperado.', causes: ['Medidor sujo ou paralelo', 'Conector', 'Entrada de ar depois do medidor', 'Filtro de ar muito sujo'], urg: 'logo', urgTxt: 'Pode rodar. A central usa um valor calculado no lugar.' })],
+  [/^P011[1-3]$/, () => ({ what: 'O sensor de temperatura do ar admitido está fora da faixa.', causes: ['Sensor (no N46 fica junto do medidor de ar)', 'Conector'], urg: 'ok', urgTxt: 'Pode rodar.' })],
+  [/^P011[6-8]$/, () => ({ what: 'O sensor de temperatura do motor está fora da faixa.', causes: ['Sensor de temperatura', 'Conector', 'Termostato travado aberto'], urg: 'logo', urgTxt: 'Fique de olho no ponteiro/alerta de temperatura.' })],
+  [/^P0128$|^P059[7-9]$/, () => ({ what: 'O motor não chega à temperatura certa ou o termostato elétrico falhou.', causes: ['Termostato elétrico do N46 travado aberto (defeito comum)', 'Conector do termostato', 'Sensor de temperatura'], urg: 'ok', urgTxt: 'Pode rodar. Aquecimento fraco e consumo maior.' })],
+  [/^P0217$/, () => ({ what: 'O motor superaqueceu.', causes: ['Nível baixo de água', 'Bomba d\'água elétrica (comum na BMW)', 'Termostato travado fechado', 'Ventoinha', 'Radiador entupido'], urg: 'para', urgTxt: 'PARE assim que puder e desligue o motor. Não abra o reservatório com o motor quente.' })],
+  [/^P0420$/, () => ({ what: 'O catalisador está limpando menos do que deveria.', causes: ['Catalisador gasto', 'Consequência de falha de ignição ou mistura rica por muito tempo', 'Sonda traseira com defeito', 'Vazamento no escapamento'], urg: 'ok', urgTxt: 'Pode rodar. Resolva antes falhas de ignição e mistura.' })],
+  [/^P04[45]\d$/, () => ({ what: 'Problema no sistema do cânister (vapores do tanque).', causes: ['Válvula de purga', 'Mangueiras rachadas', 'Tampa do tanque mal fechada'], urg: 'ok', urgTxt: 'Pode rodar. Válvula de purga travada aberta deixa a mistura rica na lenta.' })],
+  [/^P04(1\d|9[12])$/, () => ({ what: 'O sistema de ar secundário (partida a frio) não está funcionando.', causes: ['Bomba de ar secundário travada ou com umidade', 'Válvula de ar secundário', 'Fusível ou relé'], urg: 'ok', urgTxt: 'Pode rodar.' })],
+  [/^P050[5-7]$/, () => ({ what: 'A marcha lenta está fora do que a central quer.', causes: ['Entrada falsa de ar', 'Adaptação do Valvetronic', 'Corpo de borboleta sujo'], urg: 'ok', urgTxt: 'Pode rodar.' })],
+  [/^P056[0-3]$/, () => ({ what: 'Tensão elétrica do carro fora do normal.', causes: ['Bateria fraca ou descarregada', 'Alternador ou regulador', 'Bateria nova não registrada na central', 'Cabo ou terminal com mau contato'], urg: 'logo', urgTxt: 'Teste bateria e alternador. Tensão baixa gera falhas em outros módulos (códigos em cascata).' })],
+  [/^P06(0\d|88)$/, () => ({ what: 'A central do motor detectou falha interna ou de alimentação.', causes: ['Tensão baixa ou picos de tensão', 'Relé principal da central', 'Central com defeito (menos comum)'], urg: 'logo', urgTxt: 'Verifique bateria e alternador antes de suspeitar da central.' })],
+  [/^P033[5-9]$|^P034\d$|^P036[5-9]$/, () => ({ what: 'Sinal de rotação do virabrequim ou do comando com problema.', causes: ['Sensor', 'Conector ou chicote', 'Roda fônica danificada'], urg: 'logo', urgTxt: 'O motor pode apagar ou não pegar. Resolva logo.' })],
+  [/^P0700$/, () => ({ what: 'A central do câmbio registrou uma falha e pediu para acender a luz.', causes: ['Veja os códigos do módulo do câmbio (aba Diagnóstico, “Códigos por módulo”)'], urg: 'logo', urgTxt: 'Se o câmbio ficar preso numa marcha (modo de emergência), dirija devagar até a oficina.' })],
+  [/^P07(1[0-9]|2[0-9])$/, () => ({ what: 'Sensor do câmbio (rotação ou temperatura) com problema.', causes: ['Sensor', 'Conector ou chicote do câmbio', 'Óleo do câmbio baixo ou velho'], urg: 'logo', urgTxt: 'As trocas podem ficar estranhas. Leve à oficina.' })],
+  [/^P07(29|3\d|8\d)$/, () => ({ what: 'O câmbio está patinando ou a relação de marcha não confere.', causes: ['Óleo do câmbio baixo, velho ou errado', 'Corpo de válvulas / solenoides', 'Embreagens internas gastas'], urg: 'logo', urgTxt: 'Evite acelerar forte. Confira o óleo do câmbio numa oficina especializada.' })],
+  [/^P074\d$/, () => ({ what: 'Problema na embreagem do conversor de torque.', causes: ['Óleo do câmbio velho', 'Solenoide do conversor', 'Conversor gasto'], urg: 'logo', urgTxt: 'Pode aumentar consumo e temperatura do câmbio. Leve à oficina.' })],
+  [/^P07[5-9]\d$/, () => ({ what: 'Problema elétrico ou de pressão em solenoide do câmbio.', causes: ['Conector do câmbio (vazamento de óleo no conector é comum)', 'Solenoide', 'Óleo do câmbio'], urg: 'logo', urgTxt: 'Pode entrar em modo de emergência. Leve à oficina.' })],
+  [/^P209[67]$/, () => ({ what: 'A sonda traseira pede correção de mistura fora do normal.', causes: ['Sonda dianteira desviada', 'Catalisador fraco', 'Vazamento no escapamento'], urg: 'ok', urgTxt: 'Pode rodar.' })],
+  [/^P219[56]$|^P227[01]$/, () => ({ what: 'Uma sonda está presa indicando rico ou pobre.', causes: ['Sonda envelhecida', 'Mistura realmente errada', 'Vazamento no escapamento'], urg: 'ok', urgTxt: 'Pode rodar.' })],
+  [/^U0/, () => ({ what: 'Um módulo parou de conversar com os outros.', causes: ['Tensão baixa (bateria/alternador) — causa mais comum de vários U ao mesmo tempo', 'Conector ou chicote da rede CAN', 'Módulo com defeito'], urg: 'logo', urgTxt: 'Teste bateria e alternador primeiro.' })],
+];
+function codeDetail(code) {
+  for (const [re, f] of DETAIL) if (re.test(code)) return f(code);
+  return null;
+}
+/* Análise em cascata: um defeito costuma gerar outros códigos. Diz qual resolver primeiro. */
+function cascade(codes, ctx = {}) {
+  const C = new Set(codes), has_ = re => [...C].filter(c => re.test(c)), out = [];
+  const add = (level, title, text, list) => out.push({ level, title, text, codes: [...new Set(list || [])] });
+  const mis = has_(/^P030[0-8]$/), lean = has_(/^P017[13]$|^P2187$|^P2177$/), rich = has_(/^P017[24]$|^P2188$|^P2178$/);
+  const o2 = has_(/^P01[3-6]\d$|^P004[01]$|^P219[56]$|^P227[01]$|^P209[67]$/), heat = has_(/^P0030$|^P0036$|^P0135$|^P0141$/);
+  const volt = has_(/^P056[0-3]$|^P06(0\d|88)$/), comm = has_(/^U0/), cat = has_(/^P042\d$/), maf = has_(/^P010[0-3]$/);
+  const vanos = has_(/^P001[0-5]$/), corr = has_(/^P001[67]$/), evap = has_(/^P04[45]\d$/), tcu = has_(/^P07[0-9]\d$/);
+  const lowV = (num(ctx.voltOff) && ctx.voltOff < 12.2) || (num(ctx.voltRun) && ctx.voltRun < 13.2);
+  if (lowV || volt.length) add(lowV && (comm.length + volt.length + mis.length) ? 'bad' : 'warn', 'Tensão elétrica: resolva isso primeiro',
+    `${num(ctx.voltOff) ? `Bateria com ${fmt(ctx.voltOff, 1)} V parada. ` : ''}${num(ctx.voltRun) ? `Com o motor ligado: ${fmt(ctx.voltRun, 1)} V (normal 13,8 a 14,8). ` : ''}Tensão baixa enfraquece a faísca e faz módulos perderem comunicação. Muitos códigos ao mesmo tempo, principalmente U e falhas de ignição, podem ser só consequência disso. Teste bateria e alternador antes de trocar peças.`, [...volt, ...comm, ...mis]);
+  else if (comm.length >= 2) add('warn', 'Vários módulos sem comunicação', 'Quando vários módulos “somem” juntos, a causa costuma ser comum: tensão, aterramento ou a rede CAN, e não cada módulo.', comm);
+  if (corr.length && vanos.length) add('bad', 'Comando de válvulas: VANOS e sincronismo juntos', 'Códigos de VANOS com correlação comando × virabrequim apontam para óleo (nível, idade) ou corrente de comando esticada. Verifique o óleo hoje e não acelere forte até checar a corrente.', [...corr, ...vanos]);
+  if (maf.length && (lean.length || rich.length)) add('warn', 'Medidor de ar pode estar causando o código de mistura', 'Quando o medidor de ar mede errado, a mistura sai errada. Resolva o medidor e depois veja se o código de mistura volta.', [...maf, ...lean, ...rich]);
+  if (heat.length && o2.length) add('warn', 'Aquecimento da sonda pode explicar os códigos de sonda', 'Sonda fria não mede direito. Confira o fusível e o conector do aquecimento antes de trocar a sonda.', [...heat, ...o2]);
+  if (lean.length && mis.length) add('warn', 'Mistura pobre causando falha de ignição', 'Com mistura pobre o motor falha. A causa comum dos dois é entrada falsa de ar. Resolva a mistura antes de trocar bobina ou vela.', [...lean, ...mis]);
+  if (rich.length && mis.length) add('warn', 'Mistura rica e falha de ignição juntas', 'Excesso de combustível suja a vela e causa falha. Suspeite de bico gotejando no cilindro que falha.', [...rich, ...mis]);
+  if (evap.length && rich.length) add('warn', 'Cânister pode estar enriquecendo a mistura', 'Válvula de purga travada aberta gera os dois códigos. Teste a válvula antes do resto.', [...evap, ...rich]);
+  if (cat.length && (mis.length || rich.length)) add('warn', 'Catalisador provavelmente é consequência', 'Falha de ignição e mistura rica estragam o catalisador. Resolva essas causas primeiro; trocar só o catalisador não adianta, ele estraga de novo.', [...cat, ...mis, ...rich]);
+  if (C.has('P0700') && tcu.length) add('warn', 'P0700 é só o aviso do câmbio', 'O código que interessa é o do módulo do câmbio.', ['P0700', ...tcu]);
+  else if (C.has('P0700')) add('warn', 'O câmbio registrou falha', 'Use “Códigos por módulo” para ver o código do câmbio. Se não aparecer, leia com BimmerLink, Deep OBD ou ISTA.', ['P0700']);
+  if (tcu.length && lowV) add('warn', 'Câmbio com tensão baixa', 'O módulo do câmbio também sofre com tensão baixa (trocas estranhas, códigos). Resolva a parte elétrica primeiro.', tcu);
+  return out;
+}
+function scanCtx() {
+  const sc = S.scan, ctx = {};
+  const v = parseFloat(String(sc?.volt || '').replace(',', '.'));
+  const run = S.lastLive && num(S.lastLive[0x0C]) && S.lastLive[0x0C] > 500 ? S.lastLive[0x42] : null;
+  if (num(v)) { if (num(sc?.rpm) && sc.rpm > 500) ctx.voltRun = v; else ctx.voltOff = v; }
+  if (num(run)) ctx.voltRun = run;
+  return ctx;
+}
+function allCodes(sc) {
+  const list = [...(sc?.stored || []), ...(sc?.pending || []), ...(sc?.permanent || [])];
+  (sc?.modules || []).forEach(m => list.push(...m.stored, ...m.pending, ...m.permanent));
+  return [...new Set(list)];
+}
+const URG = { para: ['bad', 'Pare assim que puder'], logo: ['warn', 'Resolva logo'], ok: ['ok', 'Pode rodar'] };
+
 function genericDesc(code) {
   const t = code[0];
   if (t !== 'P') return ({ C: 'Chassi (freios/suspensão)', B: 'Carroceria', U: 'Comunicação entre módulos' }[t] || 'Código') + (code[1] === '0' ? ' – genérico' : ' – específico do fabricante');
@@ -703,6 +863,9 @@ async function fullScan() {
     res.status = sts.sort((a, b) => b.mons.length - a.mons.length || b.count - a.count)[0] || null;
     setStatus('Lendo códigos de falha…', 'busy');
     res.stored = await readCodes(3); res.pending = await readCodes(7); res.permanent = await readCodes(0x0A);
+    setStatus('Lendo códigos de todos os módulos…', 'busy');
+    try { res.modules = await S.elm.readAllModules(); } catch (e) { log('i', 'Leitura por módulo falhou: ' + e.message); res.modules = null; }
+    res.rpm = await readPid(0x0C);
     setStatus('Lendo quadro congelado…', 'busy'); res.ff = await readFreezeFrame();
     for (const [k, p] of [['milKm', 0x21], ['clearKm', 0x31], ['warmups', 0x30]]) if (has(p)) res[k] = await readPid(p);
     S.scan = res; save();
@@ -740,6 +903,7 @@ async function liveLoop() {
     S.live.hist.push(row); if (S.live.hist.length > 150) S.live.hist.shift();
     if (S.live.rec) S.live.rows.push(row);
     S.lastLive = row;
+    const al = $('#lvAlert'); if (al) al.innerHTML = liveAlerts(row).map(([lv, t]) => `<div class="verdict ${lv}" style="margin:0 0 8px">${esc(t)}</div>`).join('');
     drawChart();
     renderLiveButtons();
   }
@@ -1369,6 +1533,134 @@ async function testMaf() {
   } catch (e) { if (S.demo && S.tr) S.tr.mafOff = false; runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
 }
 
+/* ---------- Desempenho: 0–100, retomada 60–100 e resposta do acelerador ---------- */
+const PERF = { '0-100': { from: 0, to: 100, n: '0 a 100 km/h', ref: 'BMW declara cerca de 10,4 s (sDrive18i automático)' }, '60-100': { from: 60, to: 100, n: 'Retomada 60 a 100 km/h', ref: 'Referência aproximada: 7 a 8 s com o câmbio automático' } };
+async function testAccel(kind) {
+  if (!requireConn()) return;
+  if (!has(0x0D)) { showErr('O carro não informa a velocidade pelo OBD genérico; não dá para medir.'); return; }
+  const P = PERF[kind];
+  stopLive(); runnerOpen(P.n);
+  const tr = S.demo ? S.tr : null;
+  try {
+    rBody(`<div class="verdict warn"><strong>Só em lugar seguro e permitido</strong>Pista fechada ou via sem movimento, respeitando a lei. O ideal é <b>outra pessoa</b> segurar o celular: o app mede sozinho, você não precisa olhar para a tela.</div>
+      <ol class="steps"><li>Motor quente, celular preso ou com o passageiro.</li>
+      <li>${kind === '0-100' ? '<b>Pare o carro</b> (0 km/h). Quando a tela disser “Pode acelerar”, pise fundo até passar de 100 km/h.' : 'Ande a uns <b>40 a 55 km/h</b> e, quando a tela disser “Pode acelerar”, pise fundo até passar de 100 km/h. O cronômetro começa sozinho nos 60.'}</li>
+      <li>O tempo para sozinho em 100 km/h. Depois, alivie com calma.</li></ol>
+      <p class="muted small">${esc(P.ref)}. O resultado é aproximado: depende da velocidade de leitura do scanner (o app interpola entre as leituras).</p>
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    await ensureEngine();
+    rBody(`<div class="big" id="pfV">—</div><p class="muted small" style="text-align:center;margin-top:0">km/h</p>
+      <div class="big" id="pfT" style="font-size:44px">0,00 s</div><p class="small" style="text-align:center" id="pfMsg">Preparando…</p>`);
+    let prev = null, t0 = null, state = 'arm', res = null, maxRpm = 0, rpmTick = 0, demoArmed = false;
+    const tStart = Date.now();
+    for (;;) {
+      checkCancel();
+      const v = await readPid(0x0D), t = performance.now();
+      if (++rpmTick % 4 === 0) { const r = await readPid(0x0C); if (num(r)) maxRpm = Math.max(maxRpm, r); }
+      if (!num(v)) continue;
+      $('#pfV').textContent = fmt(v, 0);
+      if (state === 'arm') {
+        const ready = kind === '0-100' ? v === 0 : v >= 35 && v < P.from - 2;
+        $('#pfMsg').innerHTML = ready ? '<b style="color:var(--ok)">Pode acelerar!</b>' : kind === '0-100' ? 'Pare o carro (0 km/h).' : 'Chegue a uns 40 a 55 km/h.';
+        if (ready) { state = 'ready'; if (tr && !demoArmed) { demoArmed = true; tr.speed = kind === '0-100' ? 0 : 45; setTimeout(() => { tr.accelOn = true; }, FAST ? 200 : 1500); } }
+        else if (tr && !demoArmed && kind === '60-100') tr.speed = 45;
+      } else if (state === 'ready') {
+        if (kind === '0-100' && v > 0 && prev) { t0 = (prev.t + t) / 2; state = 'run'; }
+        else if (kind === '60-100' && v >= P.from && prev && prev.v < P.from) { t0 = prev.t + (t - prev.t) * (P.from - prev.v) / Math.max(1, v - prev.v); state = 'run'; }
+        else if (kind === '0-100' && v > 0 && !prev) state = 'arm';
+      } else if (state === 'run') {
+        $('#pfT').textContent = fmt((t - t0) / 1000, 2).replace('.', ',') + ' s';
+        if (v >= P.to) { const tEnd = prev.t + (t - prev.t) * (P.to - prev.v) / Math.max(1, v - prev.v); res = (tEnd - t0) / 1000; break; }
+        if (v < (prev?.v ?? 0) - 3 || (t - t0) > 40000) { $('#pfMsg').textContent = 'A velocidade caiu: medição cancelada. Tente de novo.'; state = 'arm'; t0 = null; }
+      }
+      if (state !== 'run') $('#pfT').textContent = '0,00 s';
+      prev = { v, t };
+      if (Date.now() - tStart > (FAST ? 60000 : 600000)) throw new Error('Tempo esgotado esperando a acelerada.');
+    }
+    if (tr) tr.accelOn = false;
+    const rec = { kind, secs: res, maxRpm, when: new Date().toISOString(), demo: S.demo };
+    S.tests.perf = [rec, ...(S.tests.perf || [])].slice(0, 20); save();
+    const best = Math.min(...S.tests.perf.filter(x => x.kind === kind && x.demo === S.demo).map(x => x.secs));
+    rBody(`<p><b>Pode aliviar.</b></p><div class="verdict ok"><strong>${esc(P.n)}: ${fmt(res, 2)} s</strong>${esc(P.ref)}. Seu melhor: ${fmt(best, 2)} s.${maxRpm ? ` Rotação máxima lida: ${fmt(maxRpm, 0)} rpm.` : ''}</div>
+      <p class="small muted">Bem acima da referência? Carro carregado, calor, gasolina, pneus e altitude influenciam. Mas falha de ignição, mistura errada, catalisador entupido e tensão baixa também roubam força: resolva esses antes de comparar.</p>
+      <button class="btn" id="bDone">Fechar</button>`);
+    $('#rClose').textContent = 'Fechar';
+    await waitBtn('bDone').catch(() => {});
+    runnerClose(); render();
+  } catch (e) { if (tr) tr.accelOn = false; runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+}
+async function testPedal() {
+  if (!requireConn()) return;
+  const ped = has(0x49) ? 0x49 : has(0x11) ? 0x11 : null;
+  if (!ped) { showErr('O carro não informa a posição do pedal nem da borboleta pelo OBD genérico; não dá para medir.'); return; }
+  stopLive(); runnerOpen('Resposta do acelerador');
+  let demoT = null;
+  try {
+    rBody(`<p>Mede o <b>atraso</b> entre pisar no acelerador e o motor começar a subir de giro. É o “delay” que você sente.</p>
+      <ol class="steps"><li>Carro <b>parado</b>, câmbio em P ou ponto morto, freio de mão puxado, motor quente.</li>
+      <li>Quando pedir, dê <b>3 pisadas rápidas e firmes</b> até a metade do curso e solte. Espere o giro voltar entre uma e outra.</li></ol>
+      <p class="muted small">Usa ${ped === 0x49 ? 'a posição do pedal' : 'a posição da borboleta'}. É aproximado: o scanner lê umas 5 a 10 vezes por segundo.</p>
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    await ensureEngine(); await warmCheck();
+    if (S.demo) S.tr.targetRpm = 790;
+    rBody(`<h3 style="margin-top:0">Pise rápido e solte (3 vezes)</h3>
+      <div class="tiles">${tl('Pedal', 'pdP')}${tl('Rotação', 'pdR')}</div>
+      <p class="small" style="text-align:center">Pisadas: <b id="pdN">0</b> de 3</p><div class="bar"><i id="pdB"></i></div>`);
+    if (S.demo) { let k = 0; demoT = setInterval(() => { S.tr.targetRpm = k++ % 10 < 2 ? 3000 : 790; }, 500); }
+    const rows = [], t0 = Date.now(); let lags = [];
+    while (Date.now() - t0 < (FAST ? 40000 : 90000)) {
+      checkCancel();
+      const p = await readPid(ped), r = await readPid(0x0C), t = performance.now();
+      if (!num(p) || !num(r)) continue;
+      rows.push({ p, r, t });
+      setV('pdP', ped, p); setV('pdR', 0x0C, r);
+      lags = pedalLags(rows);
+      $('#pdN').textContent = Math.min(3, lags.length); $('#pdB').style.width = Math.min(100, 100 * lags.length / 3) + '%';
+      if (lags.length >= 3) break;
+    }
+    if (demoT) { clearInterval(demoT); demoT = null; S.tr.targetRpm = 790; }
+    if (!lags.length) throw new Error('Não detectei nenhuma pisada com resposta do motor. Tente de novo pisando mais rápido.');
+    const ms = avg(lags);
+    const level = ms < 350 ? 'ok' : ms < 600 ? 'warn' : 'bad';
+    const title = ms < 350 ? `Resposta rápida (~${fmt(ms, 0)} ms)` : ms < 600 ? `Resposta normal para acelerador eletrônico (~${fmt(ms, 0)} ms)` : `Resposta lenta (~${fmt(ms, 0)} ms)`;
+    const rec = { kind: 'pedal', ms, n: lags.length, when: new Date().toISOString(), demo: S.demo };
+    S.tests.perf = [rec, ...(S.tests.perf || [])].slice(0, 20); save();
+    rBody(`<div class="verdict ${level}"><strong>${esc(title)}</strong>Média de ${lags.length} pisada(s): ${lags.map(x => fmt(x, 0) + ' ms').join(', ')}.</div>
+      <ul class="tips small"><li>O acelerador da BMW é eletrônico: a central suaviza a resposta de propósito (conforto e emissões). Um pouco de atraso é normal.</li>
+      <li>Atraso grande costuma vir de: falha de ignição, mistura errada, corpo de borboleta sujo, adaptação do Valvetronic ou tensão baixa.</li>
+      <li>Veja o card “Ajustes: o que dá e o que não dá” para as opções de deixar a resposta mais rápida.</li></ul>
+      <button class="btn" id="bDone">Fechar</button>`);
+    $('#rClose').textContent = 'Fechar';
+    await waitBtn('bDone').catch(() => {});
+    runnerClose(); render();
+  } catch (e) { if (demoT) clearInterval(demoT); if (S.demo && S.tr) S.tr.targetRpm = 790; runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+}
+// Atrasos (ms) entre o pedal subir e a rotação subir 150 rpm, a partir das leituras {p, r, t}
+function pedalLags(rows) {
+  if (rows.length < 3) return [];
+  const base = Math.min(...rows.slice(0, 3).map(x => x.p)), lags = [];
+  let pressT = null, pressRpm = null;
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1], b = rows[i];
+    if (pressT == null) {
+      if (b.p > base + 15 && a.p <= base + 15) { pressT = (a.t + b.t) / 2; pressRpm = a.r; }
+    } else if (b.r > pressRpm + 150) {
+      lags.push(Math.max(0, b.t - pressT)); pressT = null;
+    } else if (b.t - pressT > 3000) pressT = null; // pisada sem resposta: descarta
+  }
+  return lags;
+}
+function perfHTML() {
+  const list = S.tests.perf || [];
+  if (!list.length) return '';
+  const best = k => { const a = list.filter(x => x.kind === k && !x.demo); return a.length ? Math.min(...a.map(x => k === 'pedal' ? x.ms : x.secs)) : null; };
+  return `<table class="kv">${['0-100', '60-100'].map(k => best(k) != null ? `<tr><td>Melhor ${esc(PERF[k].n)}</td><td>${fmt(best(k), 2)} s</td></tr>` : '').join('')}
+    ${best('pedal') != null ? `<tr><td>Melhor resposta do acelerador</td><td>${fmt(best('pedal'), 0)} ms</td></tr>` : ''}
+    ${list.slice(0, 6).map(x => `<tr><td class="small muted">${esc(when(x.when))}${x.demo ? ' (demo)' : ''}</td><td class="small">${x.kind === 'pedal' ? 'acelerador ' + fmt(x.ms, 0) + ' ms' : esc(PERF[x.kind].n) + ' ' + fmt(x.secs, 2) + ' s'}</td></tr>`).join('')}</table>`;
+}
+
 /* ---------- Plano guiado: mistura e sondas ---------- */
 const MIX_CODES = /^P004[01]$|^P003\d$|^P01[3-6]\d$|^P017[0-5]$|^P21[7-9]\d$|^P227\d$|^P04[45]\d$/;
 function mixRelevant() {
@@ -1674,6 +1966,20 @@ function buildReport() {
     r.verdict.findings.forEach(f => L.push(`  [${({ ok: 'ok', warn: 'atenção', bad: 'PROBLEMA' })[f.lv]}] ${f.t}${f.lv === 'ok' ? '' : ': ' + f.x}`));
     L.push('');
   }
+  if (sc) {
+    const cas = cascade(allCodes(sc), scanCtx());
+    if (cas.length) { L.push('== ANÁLISE: O QUE RESOLVER PRIMEIRO'); cas.forEach(x => L.push(`  - ${x.title}: ${x.text}${x.codes.length ? ' [' + x.codes.join(', ') + ']' : ''}`)); L.push(''); }
+    if (sc.modules?.length) {
+      L.push('== CÓDIGOS POR MÓDULO');
+      sc.modules.forEach(m => { const f = a => a.length ? a.join(', ') : 'nenhum'; L.push(`  ${m.name}: armazenados ${f(m.stored)} | pendentes ${f(m.pending)} | permanentes ${f(m.permanent)}`); });
+      L.push('');
+    }
+  }
+  if (t.perf?.length) {
+    L.push('== DESEMPENHO');
+    t.perf.slice(0, 8).forEach(x => L.push(`  ${when(x.when)}${x.demo ? ' (DEMO)' : ''}: ${x.kind === 'pedal' ? 'resposta do acelerador ' + fmt(x.ms, 0) + ' ms' : PERF[x.kind].n + ' ' + fmt(x.secs, 2) + ' s' + (x.maxRpm ? ', máx. ' + fmt(x.maxRpm, 0) + ' rpm' : '')}`));
+    L.push('');
+  }
   if (t.maf) {
     const r = t.maf;
     L.push(`== TESTE DO MEDIDOR DE AR (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
@@ -1766,17 +2072,37 @@ function renderDiag() {
     </div>`;
   }
   if (sc) {
-    const all = [...new Set([...(sc.stored || []), ...(sc.pending || []), ...(sc.permanent || [])])];
+    const all = allCodes(sc);
     h += `<div class="card"><h2>Resumo ${sc.demo ? '<span class="tag warn">demonstração</span>' : ''}</h2>
       <p class="muted small">Leitura de ${esc(when(sc.when))}${!S.connected ? ' (salva no aparelho)' : ''}${sc.vin ? ' · VIN ' + esc(sc.vin) : ''}</p>
       ${sc.status ? `<div class="verdict ${sc.status.mil ? 'bad' : 'ok'}"><strong>Luz de injeção ${sc.status.mil ? 'ACESA' : 'apagada'}</strong>${sc.status.count} código(s) que acendem a luz · bateria ${esc(sc.volt || '—')}</div>` : ''}
       ${nextSteps(all)}
       ${S.connected ? `<div class="row"><button class="btn secondary" id="bRescan" ${S.busy ? 'disabled' : ''}>Ler de novo</button><button class="btn danger" id="bClear" ${S.busy ? 'disabled' : ''}>Apagar códigos</button></div>` : ''}
     </div>`;
-    const sect = (title, list, tag) => list?.length ? `<h3>${title}</h3>` + list.map(c => { const i = codeInfo(c); return `<div class="code"><div class="top"><b>${esc(c)}</b><span>${esc(i.desc)}</span><span class="tag ${i.sev}">${tag}</span></div>${i.hint ? `<details><summary>O que costuma ser no seu X1</summary><p class="small">${esc(i.hint)}</p></details>` : ''}</div>`; }).join('') : '';
+    const cas = cascade(all, scanCtx());
+    if (cas.length) h += `<div class="card"><h2>Análise: o que resolver primeiro</h2>
+      <p class="small muted">Um defeito costuma gerar outros códigos (efeito cascata). Aqui o app junta os códigos e a tensão da bateria e aponta a causa mais provável.</p>
+      ${cas.map(x => `<div class="verdict ${x.level}"><strong>${esc(x.title)}</strong>${esc(x.text)}${x.codes.length ? `<div class="small muted" style="margin-top:6px">Códigos ligados: ${esc(x.codes.join(', '))}</div>` : ''}</div>`).join('')}</div>`;
+    const card = (c, tag) => {
+      const i = codeInfo(c), d = codeDetail(c), u = d && URG[d.urg];
+      return `<div class="code"><div class="top"><b>${esc(c)}</b><span>${esc(i.desc)}</span><span class="tag ${i.sev}">${tag}</span></div>
+        ${u ? `<p class="small" style="margin:6px 0 0"><span class="tag ${u[0]}" style="margin:0 6px 0 0">${u[1]}</span>${esc(d.urgTxt)}</p>` : ''}
+        ${d || i.hint ? `<details><summary>O que é e o que pode ser</summary>
+          ${d ? `<p class="small">${esc(d.what)}</p><p class="small" style="margin-bottom:2px"><b>Causas prováveis (da mais comum para a menos):</b></p><ol class="small" style="margin-top:0;padding-left:20px">${d.causes.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+          ${i.hint ? `<p class="small"><b>No seu X1:</b> ${esc(i.hint)}</p>` : ''}</details>` : ''}</div>`;
+    };
+    const sect = (title, list, tag) => list?.length ? `<h3>${title}</h3>` + list.map(c => card(c, tag)).join('') : '';
+    const engineAll = [...(sc.stored || []), ...(sc.pending || []), ...(sc.permanent || [])];
     h += `<div class="card"><h2>Códigos de falha</h2>
-      ${all.length ? sect('Armazenados', sc.stored, 'armazenado') + sect('Pendentes (ainda não confirmados)', sc.pending, 'pendente') + sect('Permanentes', sc.permanent, 'permanente') : '<p>Nenhum código na central do motor.</p>'}
-      <p class="muted small" style="margin-top:10px">Aqui aparecem os códigos do OBD genérico da central do motor. Códigos internos da BMW (Valvetronic, por exemplo) só aparecem completos no BimmerLink ou no ISTA.</p></div>`;
+      ${engineAll.length ? sect('Armazenados', sc.stored, 'armazenado') + sect('Pendentes (ainda não confirmados)', sc.pending, 'pendente') + sect('Permanentes', sc.permanent, 'permanente') : '<p>Nenhum código na central do motor.</p>'}
+      <p class="muted small" style="margin-top:10px">Códigos do OBD genérico (emissões). Códigos internos da BMW (Valvetronic, airbag, ABS, conforto) só aparecem completos no BimmerLink, Deep OBD ou ISTA.</p></div>`;
+    if (sc.modules?.length) {
+      const extra = sc.modules.filter(m => m.id !== '7E8');
+      h += `<div class="card"><h2>Códigos por módulo</h2><p class="small muted">Módulos que responderam ao OBD genérico. No X1 costumam ser o motor (DME) e o câmbio (EGS).</p>
+        ${sc.modules.map(m => { const n = m.stored.length + m.pending.length + m.permanent.length; return `<h3>${esc(m.name)} <span class="tag ${n ? 'warn' : 'ok'}">${n ? n + ' código(s)' : 'sem códigos'}</span></h3>` +
+          (m.id === '7E8' ? (n ? '<p class="small muted">Detalhes no card “Códigos de falha” acima.</p>' : '') : sect('Armazenados', m.stored, 'armazenado') + sect('Pendentes', m.pending, 'pendente') + sect('Permanentes', m.permanent, 'permanente')); }).join('')}
+        ${extra.length ? '' : '<p class="small muted">Só a central do motor respondeu. O câmbio da BMW nem sempre responde ao OBD genérico: para ele, use Deep OBD, BimmerLink ou ISTA.</p>'}</div>`;
+    }
     if (sc.ff) h += `<div class="card"><h2>Quadro congelado</h2><p class="muted small">Como o motor estava quando o código <b>${esc(sc.ff.code)}</b> foi gravado.</p>
       <table class="kv">${sc.ff.vals.map(({ p, v }) => `<tr><td>${esc(PID[p].n)}</td><td>${esc(pidText(p, v))} ${PID[p].txt ? '' : esc(PID[p].u)}</td></tr>`).join('')}</table></div>`;
     if (sc.status?.mons?.length) h += `<div class="card"><h2>Autotestes da central</h2><table class="kv">${sc.status.mons.map(m => `<tr><td>${esc(m.n)}</td><td><span class="tag ${m.ok ? 'ok' : 'warn'}">${m.ok ? 'concluído' : 'incompleto'}</span></td></tr>`).join('')}</table>
@@ -1813,9 +2139,18 @@ function renderLive() {
     <canvas id="chart"></canvas>
     <div class="legend"><span style="--c:#4b8dfa">Correção curta</span><span style="--c:#f2b632">Correção longa</span><span style="--c:#94a3b4">Rotação</span></div>
   </div>
+  <div id="lvAlert">${S.lastLive ? liveAlerts(S.lastLive).map(([lv, t]) => `<div class="verdict ${lv}" style="margin:0 0 8px">${esc(t)}</div>`).join('') : ''}</div>
   <div class="tiles">${pids.map(p => { const v = S.lastLive?.[p]; return `<div class="tile"><div class="n">${esc(PID[p].n)}</div><div class="v${PID[p].txt ? ' t' : ''}" id="lv${p}">${esc(pidText(p, v))}${num(v) && PID[p].u && !PID[p].txt ? `<small>${esc(PID[p].u)}</small>` : ''}</div></div>`; }).join('')}</div>
   <div class="card" style="margin-top:14px"><p class="small muted">Referências no motor quente em marcha lenta: correção curta + longa entre −10% e +10%; controle da mistura em “malha fechada”; sonda dianteira perto de λ 1,00 (ou oscilando entre 0,1 e 0,9 V, se for de tensão); sonda traseira quase parada entre 0,5 e 0,8 V; medidor de ar por volta de 2 a 4,5 g/s; rotação estável (±25 rpm); temperatura do motor 85–110 °C (o termostato da BMW varia de propósito); bateria 13,2–14,8 V com o motor ligado.</p>
-    <button class="btn secondary" id="bCsv">Baixar gravação (.csv) – ${S.live.rows.length} linhas</button></div>`;
+    <button class="btn secondary" id="bCsv">Baixar gravação (.csv) – ${S.live.rows.length} linhas</button></div>
+  <div class="card"><h2>O que o OBD genérico não mostra</h2>
+    <p class="small muted">Estes dados ficam em módulos próprios da BMW, que o scanner genérico não acessa. Só aparecem os sensores que a central do motor informa; temperatura do óleo, por exemplo, nem toda central manda.</p>
+    <ul class="tips small">
+      <li><b>Nível e vida útil do óleo:</b> o X1 mede o nível eletronicamente e calcula a troca (CBS). Veja no painel/iDrive no menu de serviço, ou no BimmerLink/Deep OBD.</li>
+      <li><b>Nível da água do radiador:</b> não tem leitura pelo OBD; o carro só acende um aviso quando está baixo. Confira no reservatório com o motor frio.</li>
+      <li><b>Ar-condicionado</b> (pressão do gás, compressor): fica no módulo de climatização; precisa de BimmerLink, Deep OBD ou ISTA.</li>
+      <li><b>Câmbio</b> (temperatura do óleo, adaptações), <b>ABS, airbag, pneus:</b> idem.</li>
+    </ul></div>`;
   $('#bLive').onclick = () => { if (S.live.on) stopLive(); else liveLoop(); };
   $('#bRec').onclick = () => { S.live.rec = !S.live.rec; if (S.live.rec) S.live.rows = []; renderLiveButtons(); };
   $('#bCsv').onclick = exportCSV;
@@ -1836,6 +2171,21 @@ function renderTests() {
   if (mixFirst) h += renderMixPlan(dis);
   h += renderPlan(dis);
   if (!mixFirst) h += renderMixPlan(dis);
+  h += `<h2 style="font-size:15px;color:var(--muted);margin:22px 4px 10px">Desempenho</h2>
+    <div class="card"><h2>Aceleração e resposta</h2><p class="small muted">Mede o carro de verdade usando a velocidade e o giro que a central informa. Bom para comparar antes e depois de um conserto.</p>
+      ${perfHTML()}
+      <button class="btn" id="bP0100" ${dis}>0 a 100 km/h</button>
+      <button class="btn secondary" id="bP60100" ${dis}>Retomada 60 a 100 km/h</button>
+      <button class="btn secondary" id="bPedal" ${dis}>Resposta do acelerador (parado)</button></div>
+    <div class="card"><h2>Ajustes: o que dá e o que não dá</h2>
+      <p class="small">O scanner genérico (ELM327) <b>lê</b> a central, mas <b>não reprograma</b>: ele não muda mapa de injeção, ponto, resposta do pedal nem trocas do câmbio. Nenhum app de celular com esse scanner faz isso de verdade.</p>
+      <details><summary class="small">Opções reais para um X1 mais “esperto”</summary><ul class="tips small">
+        <li><b>Resolver o que rouba força:</b> falha de ignição, mistura rica, tensão baixa e catalisador entupido. É o que mais muda a resposta hoje.</li>
+        <li><b>Modo S no câmbio:</b> segura as marchas mais baixas e responde mais rápido. É o ajuste oficial, sem risco.</li>
+        <li><b>Zerar as adaptações</b> do motor e do câmbio <b>depois do conserto</b> (ISTA na oficina ou BimmerLink): o carro reaprende com o motor saudável.</li>
+        <li><b>“Pedal box”</b> (módulo no pedal): só deixa o pedal mais sensível, não dá potência. Pode ficar brusco no trânsito. Prefira um que desliga.</li>
+        <li><b>Remapeamento (chip):</b> só com equipamento próprio e preparador sério. No N46 aspirado o ganho é pequeno. Remap que desliga sonda ou catalisador é ilegal e reprova em inspeção.</li>
+      </ul></details></div>`;
   h += `<h2 style="font-size:15px;color:var(--muted);margin:22px 4px 10px">Testes avulsos</h2>`;
   h += `<div class="card"><h2>Teste das sondas</h2><p class="small muted">Motor quente: vê se a central usa a sonda, se as sondas respondem nas aceleradas e se o medidor de ar está normal.</p>
     ${t.o2 ? `<details><summary class="small">Último resultado (${esc(when(t.o2.when))})</summary>${o2HTML(t.o2)}</details>` : ''}
@@ -1886,6 +2236,9 @@ function renderTests() {
   el.querySelectorAll('[data-mact]').forEach(b => b.onclick = () => ({ o2: testO2, fuel: testFuel, maf: testMaf, purge: testPurge })[b.dataset.mact]());
   $('#bO2')?.addEventListener('click', testO2);
   $('#bMaf')?.addEventListener('click', testMaf);
+  $('#bP0100')?.addEventListener('click', () => testAccel('0-100'));
+  $('#bP60100')?.addEventListener('click', () => testAccel('60-100'));
+  $('#bPedal')?.addEventListener('click', testPedal);
   $('#bPurge')?.addEventListener('click', testPurge);
   $('#bMis')?.addEventListener('click', () => testMisfire());
   $('#bContrib')?.addEventListener('click', testContrib);
