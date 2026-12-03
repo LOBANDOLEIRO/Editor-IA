@@ -270,11 +270,11 @@ class DemoTransport {
       case 0x05: return [Math.round(Math.min(92, 84 + (Date.now() - this.t0) / 8000)) + 40];
       case 0x06: { const mf = this.bad.length && idle && Math.random() < .3 ? 7 : 0; return [Math.round(128 + ((idle ? 6 : 1) + n(3) + mf) * 1.28)]; }
       case 0x07: return [Math.round(128 + (idle ? 12 : 3) * 1.28)];
-      case 0x0C: { const off = this.unplugged && !this.bad.includes(this.unplugged); return w(Math.max(0, Math.round((this.rpm - (off ? 150 : 0) + n(off ? 90 : idle && this.bad.length ? 55 : 15)) * 4))); }
+      case 0x0C: { const off = this.unplugged && !this.bad.includes(this.unplugged); return w(Math.max(0, Math.round((this.rpm - (off ? 150 : 0) + n(off ? 90 : idle && this.bad.length ? 30 : 15)) * 4))); }
       case 0x0D: return [0];
       case 0x0E: return [Math.round(((idle ? 8 : 24) + n(2) + 64) * 2)];
       case 0x0F: return [72];
-      case 0x10: return w(Math.round(((idle ? 3.2 : 9.6) + n(.2)) * 100));
+      case 0x10: return this.mafOff ? [0, 0] : w(Math.round(((idle ? 3.2 : 9.6) + n(.2)) * 100));
       case 0x11: return [Math.round((idle ? 4 : 9) * 2.55)];
       case 0x13: return [0x03];
       case 0x15: return [Math.round((cut ? .08 : .66 + n(.04)) * 200), 0xFF];
@@ -420,12 +420,21 @@ class ELM {
     return { ver, volt, proto: pname || ('protocolo ' + proto) };
   }
   async loadSupported() {
+    // Mais de um módulo (motor, câmbio…) pode responder. Junta as listas de todos,
+    // senão a lista do câmbio esconde os sensores da central do motor.
     const sup = new Set();
     for (const base of [0x00, 0x20, 0x40, 0x60]) {
       if (base && !sup.has(base)) break;
-      const d = await this.query(1, base);
-      if (!d || d.length < 4) break;
-      for (let i = 0; i < 32; i++) if (d[i >> 3] & (0x80 >> (i & 7))) sup.add(base + i + 1);
+      const r = await this.req('01' + hex2(base));
+      const fs = r.frames.filter(f => f[0] === 0x41 && f[1] === base && f.length >= 6);
+      if (!fs.length) break;
+      for (const f of fs) for (let i = 0; i < 32; i++) if (f[2 + (i >> 3)] & (0x80 >> (i & 7))) sup.add(base + i + 1);
+    }
+    // Sensores de mistura que não vieram na lista: pergunta direto (a central às vezes responde mesmo assim)
+    for (const p of [0x03, 0x04, 0x05, 0x06, 0x07, 0x0E, 0x0F, 0x10, 0x11, 0x14, 0x15, 0x24, 0x34, 0x44]) {
+      if (sup.has(p)) continue;
+      const d = await this.query(1, p, 2500);
+      if (d && d.length) { sup.add(p); log('i', `Sensor ${hex2(p)} responde, apesar de não estar na lista`); }
     }
     return sup;
   }
@@ -688,7 +697,10 @@ async function fullScan() {
     setStatus('Lendo identificação…', 'busy'); res.vin = await readVIN();
     res.volt = await S.elm.at('ATRV');
     setStatus('Lendo estado da luz de injeção…', 'busy');
-    const st = await S.elm.query(1, 1); res.status = st && st.length >= 4 ? decodeStatus(st) : null;
+    // Se mais de um módulo responder, fica com o que informa mais autotestes (a central do motor)
+    const sr = await S.elm.req('0101');
+    const sts = sr.frames.filter(f => f[0] === 0x41 && f[1] === 0x01 && f.length >= 6).map(f => decodeStatus(f.slice(2)));
+    res.status = sts.sort((a, b) => b.mons.length - a.mons.length || b.count - a.count)[0] || null;
     setStatus('Lendo códigos de falha…', 'busy');
     res.stored = await readCodes(3); res.pending = await readCodes(7); res.permanent = await readCodes(0x0A);
     setStatus('Lendo quadro congelado…', 'busy'); res.ff = await readFreezeFrame();
@@ -1272,18 +1284,104 @@ async function testPurge() {
   } catch (e) { runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
 }
 
+/* ---------- Teste do medidor de ar (MAF desconectado) ---------- */
+async function sampleMaf(title, instr, secs) {
+  rBody(`<h3 style="margin-top:0">${esc(title)}</h3><p>${instr}</p>
+    <div class="tiles">${tl('Rotação', 'mfR')}${tl('Medidor de ar', 'mfM')}${tl('Correção curta', 'mfS')}${tl('Correção longa', 'mfL')}</div>
+    <div class="bar"><i id="mfB"></i></div><p class="muted small" id="mfT"></p>`);
+  const rows = [], t0 = Date.now();
+  while ((Date.now() - t0) / 1000 < secs) {
+    checkCancel();
+    const r = { rpm: await readPid(0x0C), stft: await readPid(0x06), ltft: await readPid(0x07) };
+    if (has(0x10)) r.maf = await readPid(0x10);
+    if (has(0x03)) r.fs = await readPid(0x03);
+    rows.push(r);
+    setV('mfR', 0x0C, r.rpm); setV('mfM', 0x10, r.maf); setV('mfS', 0x06, r.stft); setV('mfL', 0x07, r.ltft);
+    const el = (Date.now() - t0) / 1000;
+    $('#mfB').style.width = Math.min(100, 100 * el / secs) + '%';
+    $('#mfT').textContent = 'Faltam ' + Math.max(0, Math.ceil(secs - el)) + ' s';
+  }
+  return { rows };
+}
+function analyzeMaf(a, b) {
+  const A = fuelStats(a.rows), B = fuelStats(b.rows), maf = stat(a.rows, 'maf');
+  const d = B.total - A.total, tips = [];
+  let level, title, text;
+  if (num(maf.avg) && maf.n >= 3) {
+    if (maf.avg > 5) tips.push(`Com ele ligado, o medidor leu ${fmt(maf.avg, 1)} g/s na lenta: acima do normal do N46 (cerca de 2 a 4,5 g/s).`);
+    else if (maf.avg < 1.8) tips.push(`Com ele ligado, o medidor leu ${fmt(maf.avg, 1)} g/s na lenta: abaixo do normal do N46 (cerca de 2 a 4,5 g/s).`);
+    else tips.push(`Com ele ligado, o medidor leu ${fmt(maf.avg, 1)} g/s na lenta, dentro do normal do N46 (cerca de 2 a 4,5 g/s).`);
+  }
+  if (!num(A.total) || !num(B.total)) { level = 'warn'; title = 'Não consegui ler as correções'; text = 'A central não respondeu às correções de combustível. Veja o registro na aba Conexão.'; }
+  else if (stftStuck(A) && stftStuck(B)) { level = 'warn'; title = 'Inconclusivo: a correção curta não se mexeu'; text = `Ela ficou parada (${sgn(A.stft)}% → ${sgn(B.stft)}%), então não dá para ver o efeito. Repita com o motor bem quente, sem encostar no acelerador.`; }
+  else if (A.total < -8 && d >= 8) { level = 'bad'; title = 'O medidor de ar está deixando a mistura rica'; text = `Sem ele, a central passou a tirar menos combustível (${sgn(A.total)}% → ${sgn(B.total)}%). Ele está informando mais ar do que entra, e a central injeta demais. Se é peça paralela, troque por uma original; se é original, limpe com spray próprio para MAF e confira o conector.`; }
+  else if (A.total > 8 && d <= -8) { level = 'bad'; title = 'O medidor de ar está deixando a mistura pobre'; text = `Sem ele, a central passou a colocar menos combustível extra (${sgn(A.total)}% → ${sgn(B.total)}%). Ele está informando menos ar do que entra. Limpe com spray próprio para MAF, confira o conector e procure entrada de ar depois dele.`; }
+  else if (Math.abs(d) < 5) { level = 'ok'; title = 'O medidor de ar não é a causa'; text = `Com ou sem ele, a correção ficou parecida (${sgn(A.total)}% → ${sgn(B.total)}%). A sobra ou falta de combustível vem de outro lugar.` + (A.total < -8 ? ' Para mistura rica, os próximos suspeitos são: gasolina no óleo (cheire a vareta), válvula de purga, pressão de combustível e bico gotejando.' : ''); }
+  else { level = 'warn'; title = `Mudança pequena sem o medidor (${sgn(d)} pontos)`; text = `A correção foi de ${sgn(A.total)}% para ${sgn(B.total)}%. Não dá para culpar o medidor com segurança; repita com o motor bem quente.`; }
+  return { a: A, b: B, d, maf, verdict: { level, title, text, tips } };
+}
+function mafHTML(r) {
+  const v = r.verdict;
+  return `<div class="verdict ${v.level}"><strong>${esc(v.title)}</strong>${esc(v.text)}</div>
+    ${v.tips.length ? `<ul class="tips">${v.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+    <table class="kv"><tr><td></td><td><b>Ligado</b> · <b>Solto</b></td></tr>
+      <tr><td>Rotação</td><td>${fmt(r.a.rpm, 0)} · ${fmt(r.b.rpm, 0)}</td></tr>
+      <tr><td>Correção curta</td><td>${sgn(r.a.stft)}% · ${sgn(r.b.stft)}%</td></tr>
+      <tr><td>Correção longa</td><td>${sgn(r.a.ltft)}% · ${sgn(r.b.ltft)}%</td></tr>
+      <tr><td><b>Correção total</b></td><td><b>${sgn(r.a.total)}% · ${sgn(r.b.total)}%</b></td></tr>
+      ${num(r.maf?.avg) ? `<tr><td>Medidor de ar (ligado)</td><td>${fmt(r.maf.avg, 1)} g/s</td></tr>` : ''}
+      ${num(r.ect) ? `<tr><td>Temp. do motor</td><td>${fmt(r.ect, 0)} °C</td></tr>` : ''}</table>
+    <p class="muted small">Sem o medidor, a central calcula o ar sozinha. Se a mistura melhora quando ele é solto, é ele que está medindo errado.</p>`;
+}
+async function testMaf() {
+  if (!requireConn()) return;
+  stopLive(); runnerOpen('Teste do medidor de ar');
+  try {
+    rBody(`<p>Descobre se o <b>medidor de massa de ar (MAF)</b> está medindo errado. O app mede a mistura com ele ligado, você solta o conector, e o app mede de novo: sem o medidor, a central calcula o ar sozinha.</p>
+      <ol class="steps"><li>Motor <b>quente</b>, em marcha lenta, câmbio em P ou ponto morto, freio de mão puxado, A/C e faróis desligados.</li>
+      <li>Ache o medidor antes de começar: fica no duto de plástico entre a caixa do filtro de ar e o motor, com um conector elétrico de trava.</li>
+      <li>Depois do teste a central grava um código do medidor. No fim, o app oferece apagar.</li></ol>
+      <p class="muted small">Fase 1: ${T(40)} s com o medidor ligado. Fase 2: ${T(40)} s com o conector solto.</p>
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    await ensureEngine(); const ect = await warmWait(80);
+    if (S.demo) S.tr.targetRpm = 790;
+    const a = await sampleMaf('Fase 1 de 2: medidor ligado', 'Não encoste no acelerador.', T(40));
+    rBody(`<h3 style="margin-top:0">Solte o conector do medidor de ar</h3>
+      <p>Com o motor ligado, aperte a trava e puxe o conector do medidor. Se o motor morrer, ligue de novo e continue (alguns carros precisam disso).</p>
+      <p class="muted small">Mantenha mãos e roupas longe da correia e do ventilador.</p>
+      <button class="btn" id="bUnplug">Soltei o conector</button>`);
+    await waitBtn('bUnplug');
+    if (S.demo) S.tr.mafOff = true;
+    await sleep(FAST ? 300 : 3000);
+    await ensureEngine();
+    const b = await sampleMaf('Fase 2 de 2: medidor solto', 'Deixe o conector solto e não acelere.', T(40));
+    if (S.demo) S.tr.mafOff = false;
+    const res = analyzeMaf(a, b);
+    Object.assign(res, { when: new Date().toISOString(), ect, demo: S.demo });
+    S.tests.maf = res; save();
+    rBody(`<div class="note"><b>Reconecte o medidor de ar agora</b>, até ouvir o clique da trava.</div>` + mafHTML(res) +
+      '<button class="btn" id="bDone">Reconectei: fechar</button><button class="btn secondary" id="bMafClr">Reconectei: apagar os códigos e fechar</button>');
+    $('#rClose').textContent = 'Fechar';
+    const clr = await Promise.race([waitBtn('bDone').then(() => false), new Promise(r => { $('#bMafClr').onclick = () => r(true); })]).catch(() => false);
+    runnerClose(); render();
+    if (clr) await clearCodes();
+  } catch (e) { if (S.demo && S.tr) S.tr.mafOff = false; runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+}
+
 /* ---------- Plano guiado: mistura e sondas ---------- */
 const MIX_CODES = /^P004[01]$|^P003\d$|^P01[3-6]\d$|^P017[0-5]$|^P21[7-9]\d$|^P227\d$|^P04[45]\d$/;
 function mixRelevant() {
   const sc = S.scan, all = [...(sc?.stored || []), ...(sc?.pending || []), ...(sc?.permanent || [])];
   const f = S.tests.fuel?.verdict;
-  return all.some(c => MIX_CODES.test(c)) || (f && f.level !== 'ok' && /Mistura/.test(f.title)) || !!S.tests.o2 || !!S.tests.purge;
+  return all.some(c => MIX_CODES.test(c)) || (f && f.level !== 'ok' && /Mistura/.test(f.title)) || !!S.tests.o2 || !!S.tests.purge || !!S.tests.maf;
 }
 function renderMixPlan(dis) {
   const t = S.tests, mon = S.scan?.status?.mons?.find(m => m.n === 'Sondas lambda');
   const steps = [
     { id: 'o2', title: 'Teste das sondas (motor quente)', desc: 'Confere se a central usa a sonda, se as duas sondas respondem nas aceleradas e se o medidor de ar está normal. Diz se a mistura errada é real ou leitura errada da sonda.', btn: 'Rodar teste das sondas', res: t.o2?.verdict },
     { id: 'fuel', title: 'Teste de mistura (lenta × 2500 rpm)', desc: 'Mostra se a correção muda com a rotação. Ajuda a separar ar falso, combustível e medidor de ar.', btn: 'Rodar teste de mistura', res: t.fuel?.verdict },
+    { id: 'maf', title: 'Teste do medidor de ar (MAF desconectado)', desc: 'Mede a mistura com o medidor ligado e depois com o conector solto. Se a mistura melhora sem ele, é o medidor que está medindo errado (comum em peça paralela).', btn: 'Rodar teste do medidor de ar', res: t.maf?.verdict },
     { id: 'purge', title: 'Teste do cânister', desc: 'Para mistura rica: estrangula a mangueira da válvula de purga e vê se a mistura melhora. Precisa de um alicate de pressão.', btn: 'Rodar teste do cânister', res: t.purge?.verdict },
     { id: 'recheck', title: 'Ler os códigos de novo depois de 2 ou 3 dias', info: true, desc: 'Depois de alguns trajetos a central termina os autotestes das sondas e do catalisador, e confirma ou descarta códigos pendentes como o P0040. Use “Ler de novo” na aba Diagnóstico.',
       res: mon ? (mon.ok ? { level: 'ok', title: 'Autoteste das sondas concluído' } : { level: 'warn', title: 'Autoteste das sondas ainda incompleto na última leitura' }) : null },
@@ -1359,6 +1457,8 @@ function contribVerdict(r) {
   const done = r.rows.filter(x => !x.skipped && num(x.drop));
   if (done.length < 2) return { level: 'warn', dead: [], title: 'Poucos cilindros medidos', text: 'Meça pelo menos dois cilindros para dar para comparar.' };
   const mx = Math.max(...done.map(x => contribScore(r, x)));
+  if (r.base.sd > 30) return { level: 'warn', dead: [], title: 'Inconclusivo: a marcha lenta estava instável demais', text: `Com tudo ligado, a rotação já variava ±${fmt(r.base.sd, 0)} rpm, então não dá para separar o efeito de desligar um cilindro da oscilação normal. Repita com o motor bem quente, A/C desligado, e olhe o motor: o cilindro em que o motor NÃO passa a tremer mais é o suspeito.` };
+  if (done.filter(x => x.drop >= 60).length < 2 && done.some(x => x.drop >= 60)) return { level: 'warn', dead: [], title: 'Inconclusivo: só um cilindro mostrou queda clara', text: 'Para dizer que um cilindro está morto, pelo menos dois precisam mostrar queda clara de rotação para comparar. Repita olhando o motor; se em todos ele treme mais ao soltar a bobina, todos estão queimando.' };
   if (mx < 30) return { level: 'warn', dead: [], title: 'Diferença pequena demais para concluir', text: 'A central compensou rápido, ou todos os cilindros estão parecidos. Repita olhando o motor: o cilindro em que nada muda é o que não queima.' };
   const maxDrop = Math.max(...done.map(x => x.drop));
   const dead = done.filter(x => contribScore(r, x) < 0.35 * mx).map(x => x.c);
@@ -1574,6 +1674,15 @@ function buildReport() {
     r.verdict.findings.forEach(f => L.push(`  [${({ ok: 'ok', warn: 'atenção', bad: 'PROBLEMA' })[f.lv]}] ${f.t}${f.lv === 'ok' ? '' : ': ' + f.x}`));
     L.push('');
   }
+  if (t.maf) {
+    const r = t.maf;
+    L.push(`== TESTE DO MEDIDOR DE AR (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
+    L.push(`Ligado: STFT ${sgn(r.a.stft)}% | LTFT ${sgn(r.a.ltft)}% | total ${sgn(r.a.total)}%${num(r.maf?.avg) ? ` | MAF ${fmt(r.maf.avg, 1)} g/s` : ''}`);
+    L.push(`Solto:  STFT ${sgn(r.b.stft)}% | LTFT ${sgn(r.b.ltft)}% | total ${sgn(r.b.total)}%`);
+    L.push('Resultado: ' + r.verdict.title + '. ' + r.verdict.text);
+    r.verdict.tips.forEach(x => L.push('  - ' + x));
+    L.push('');
+  }
   if (t.purge) {
     const r = t.purge;
     L.push(`== TESTE DO CÂNISTER (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
@@ -1731,6 +1840,9 @@ function renderTests() {
   h += `<div class="card"><h2>Teste das sondas</h2><p class="small muted">Motor quente: vê se a central usa a sonda, se as sondas respondem nas aceleradas e se o medidor de ar está normal.</p>
     ${t.o2 ? `<details><summary class="small">Último resultado (${esc(when(t.o2.when))})</summary>${o2HTML(t.o2)}</details>` : ''}
     <button class="btn" id="bO2" ${dis}>Rodar teste (~2 min com o motor quente)</button></div>`;
+  h += `<div class="card"><h2>Teste do medidor de ar</h2><p class="small muted">Mede a mistura com o MAF ligado e com o conector solto, para saber se ele está medindo errado.</p>
+    ${t.maf ? `<details><summary class="small">Último resultado (${esc(when(t.maf.when))})</summary>${mafHTML(t.maf)}</details>` : ''}
+    <button class="btn" id="bMaf" ${dis}>Rodar teste (~2 min)</button></div>`;
   h += `<div class="card"><h2>Teste do cânister</h2><p class="small muted">Estrangula a mangueira da válvula de purga e vê se a mistura rica melhora.</p>
     ${t.purge ? `<details><summary class="small">Último resultado (${esc(when(t.purge.when))})</summary>${purgeHTML(t.purge)}</details>` : ''}
     <button class="btn" id="bPurge" ${dis}>Rodar teste (~2 min)</button></div>`;
@@ -1771,8 +1883,9 @@ function renderTests() {
   h += `</div>`;
   el.innerHTML = h;
   bindPlan(el);
-  el.querySelectorAll('[data-mact]').forEach(b => b.onclick = () => ({ o2: testO2, fuel: testFuel, purge: testPurge })[b.dataset.mact]());
+  el.querySelectorAll('[data-mact]').forEach(b => b.onclick = () => ({ o2: testO2, fuel: testFuel, maf: testMaf, purge: testPurge })[b.dataset.mact]());
   $('#bO2')?.addEventListener('click', testO2);
+  $('#bMaf')?.addEventListener('click', testMaf);
   $('#bPurge')?.addEventListener('click', testPurge);
   $('#bMis')?.addEventListener('click', () => testMisfire());
   $('#bContrib')?.addEventListener('click', testContrib);
