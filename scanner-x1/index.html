@@ -385,6 +385,16 @@ class DemoTransport {
     return out.join('\r');
   }
   respond(c) {
+    if (c.startsWith('ATCEA')) { this.cea = c.length > 5 ? parseInt(c.slice(5), 16) : null; return 'OK'; }
+    if (c === '1A80' && this.cea != null) { // BMW D-CAN simulado: DME e CAS respondem, câmbio não
+      const id = (0x600 + this.cea).toString(16).toUpperCase(), h = b => b.map(hex2).join('');
+      const txt = { 0x12: 'DME MEV172 7590443 N46B20', 0x40: 'CAS3+ 9147206' }[this.cea];
+      if (!txt) return 'NO DATA';
+      const d = [0x5A, 0x80, ...[...txt].map(x => x.charCodeAt(0))];
+      const out = [id + h([0xF1, 0x10 | (d.length >> 8), d.length & 255, ...d.slice(0, 5)])];
+      for (let i = 5, k = 1; i < d.length; i += 6, k++) { const p = d.slice(i, i + 6); while (p.length < 6) p.push(0); out.push(id + h([0xF1, 0x20 | (k & 15), ...p])); }
+      return out.join('\r');
+    }
     if (c === 'ATH1') { this.hdr = true; return 'OK'; }
     if (c === 'ATH0') { this.hdr = false; return 'OK'; }
     if (this.hdr && (c === '03' || c === '07' || c === '0A')) {
@@ -551,6 +561,48 @@ class ELM {
       if (this.filtered) { await this.at('ATSH7E0'); await this.at('ATCRA7E8'); }
     }
     return Object.values(mods).sort((a, b) => a.id.localeCompare(b.id));
+  }
+  /* Compatibilidade BMW (SÓ LEITURA). No E84 (D-CAN) o diagnóstico BMW vai no ID 6F1 com o endereço do
+     módulo no 1º byte (endereçamento estendido, ATCEA) e a resposta volta em 6xx. Único pedido enviado
+     ao módulo: 1A 80 (ler identificação). Nada de sessão, acesso de segurança ou gravação. */
+  async bmwPrepare() {
+    const ok = r => r && !/\?|ERROR/i.test(r);
+    const step = { h1: ok(await this.at('ATH1')), sh: ok(await this.at('ATSH6F1')), cea: ok(await this.at('ATCEA12')),
+      fcsh: ok(await this.at('ATFCSH6F1')), fcsm: ok(await this.at('ATFCSM1')) };
+    return step;
+  }
+  async bmwIdent(addr, tries = 3) {
+    const A = hex2(addr), rx = (0x600 + addr).toString(16).toUpperCase();
+    await this.at('ATCEA' + A); await this.at('ATCRA' + rx); await this.at('ATFCSD' + A + '300000');
+    let last = null;
+    for (let t = 1; t <= tries; t++) {
+      let lines = [];
+      try { lines = await this.send('1A80', 6000); } catch (e) { last = { err: e.message }; continue; }
+      const frames = { data: [], len: 0, got: false };
+      for (const raw of lines) {
+        const l = raw.replace(/\s/g, '').toUpperCase();
+        if (!new RegExp('^' + rx + '([0-9A-F]{2})+$').test(l)) continue;
+        let b = []; for (let i = 3; i + 1 < l.length; i += 2) b.push(parseInt(l.slice(i, i + 2), 16));
+        if (b[0] === 0xF1) b = b.slice(1); // byte de endereço do testador
+        const pci = b[0] >> 4; frames.got = true;
+        if (pci === 0) { frames.len = b[0] & 0xF; frames.data = b.slice(1, 1 + frames.len); }
+        else if (pci === 1) { frames.len = ((b[0] & 0xF) << 8) | b[1]; frames.data = b.slice(2); }
+        else if (pci === 2) frames.data.push(...b.slice(1));
+      }
+      if (frames.got) {
+        const d = frames.data, pos = d[0] === 0x5A, neg = d[0] === 0x7F;
+        return { addr, tries: t, ok: pos || neg, positive: pos, nrc: neg ? d[2] : null, total: frames.len, data: d,
+          complete: frames.len ? d.length >= frames.len : true,
+          ascii: d.slice(2).map(x => x >= 32 && x < 127 ? String.fromCharCode(x) : ' ').join('').replace(/\s+/g, ' ').trim() };
+      }
+      last = { err: lines.join(' | ') || 'sem resposta' };
+      await sleep(400);
+    }
+    return { addr, tries, ok: false, err: last?.err };
+  }
+  async bmwRestore() {
+    for (const c of ['ATCEA', 'ATFCSM0', 'ATH0', 'ATCRA']) await this.at(c);
+    if (this.filtered) { await this.at('ATSH7E0'); await this.at('ATCRA7E8'); } else await this.at('ATSH7DF');
   }
   async loadSupported() {
     // Mais de um módulo (motor, câmbio…) pode responder. Junta as listas de todos,
@@ -1818,6 +1870,60 @@ function perfHTML() {
     ${list.slice(0, 6).map(x => `<tr><td class="small muted">${esc(when(x.when))}${x.demo ? ' (demo)' : ''}</td><td class="small">${x.kind === 'pedal' ? 'acelerador ' + fmt(x.ms, 0) + ' ms' : esc(PERF[x.kind].n) + ' ' + fmt(x.secs, 2) + ' s'}</td></tr>`).join('')}</table>`;
 }
 
+/* ---------- Compatibilidade BMW (só leitura) ---------- */
+const BMW_MODS = [[0x12, 'Central do motor (DME)'], [0x40, 'CAS (chave e imobilizador)'], [0x18, 'Câmbio (EGS)']];
+const NRC = { 0x11: 'serviço não suportado', 0x12: 'subfunção não suportada', 0x22: 'condições não corretas', 0x31: 'fora da faixa', 0x33: 'acesso negado', 0x78: 'resposta pendente' };
+async function testBmw() {
+  if (!requireConn()) return;
+  stopLive(); runnerOpen('Compatibilidade BMW');
+  const elm = S.elm; let prepared = false;
+  try {
+    rBody(`<p>Verifica se o seu scanner consegue “falar” com os módulos da BMW do jeito que o Deep OBD, o BimmerLink e o ISTA falam.</p>
+      <div class="verdict ok"><strong>Só leitura</strong>O único pedido enviado aos módulos é <b>1A 80 (ler identificação)</b>. Não abre sessão, não pede acesso de segurança e não grava nada.</div>
+      <ol class="steps"><li><b>Ignição ligada</b> (motor pode estar desligado).</li><li>Leva uns 30 segundos. Não desconecte o scanner.</li></ol>
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    const res = { when: new Date().toISOString(), demo: S.demo, ver: S.info?.ver || '', proto: S.info?.proto || '', mods: [] };
+    const can = elm.proto === '6';
+    if (!can) {
+      res.verdict = { level: 'bad', title: 'Protocolo diferente do esperado', text: `O scanner está em “${res.proto}”. O X1 E84 usa CAN 11 bits a 500 kbit/s (protocolo 6). Desconecte e conecte de novo com a ignição ligada.` };
+    } else {
+      rBody('<p class="muted">Preparando o scanner (comandos AT)…</p>');
+      res.prep = await elm.bmwPrepare(); prepared = true;
+      if (!res.prep.cea) {
+        res.verdict = { level: 'bad', title: 'Scanner sem endereçamento estendido (ATCEA)', text: 'O seu scanner não aceitou o comando ATCEA, que é obrigatório para conversar com os módulos da BMW E84. Ele continua servindo para tudo o que o app faz pelo OBD genérico, mas nenhum app (nem o Deep OBD) vai conseguir registrar bateria ou zerar adaptações com ele.' };
+      } else {
+        for (const [addr, name] of BMW_MODS) {
+          checkCancel();
+          rBody(`<p>Lendo a identificação: <b>${esc(name)}</b> (endereço ${hex2(addr)})…</p><p class="muted small">Até 3 tentativas, 6 s cada.</p>`);
+          const r = await elm.bmwIdent(addr); r.name = name; res.mods.push(r);
+        }
+        const dme = res.mods.find(m => m.addr === 0x12), cas = res.mods.find(m => m.addr === 0x40);
+        const okN = res.mods.filter(m => m.ok).length;
+        if (dme?.ok && cas?.ok) res.verdict = { level: 'ok', title: 'Scanner compatível! Pronto para avançar.', text: 'Ele conversou com a central do motor e com o CAS no protocolo da BMW. Isso indica que o Deep OBD deve funcionar com ele para registrar a bateria e zerar as adaptações.' + (res.mods.some(m => m.ok && !m.complete) ? ' Atenção: algumas respostas longas vieram incompletas; o scanner pode ter dificuldade com mensagens grandes.' : '') };
+        else if (okN) res.verdict = { level: 'warn', title: 'Compatível em parte', text: `Respondeu: ${res.mods.filter(m => m.ok).map(m => m.name).join(', ')}. Os outros não responderam. Pode ser um módulo que não responde a esse pedido ou instabilidade do scanner. Repita o teste uma vez; se ficar igual, o Deep OBD pode funcionar só em parte.` };
+        else res.verdict = { level: 'bad', title: 'Nenhum módulo BMW respondeu', text: 'O scanner aceitou os comandos, mas os módulos não responderam no protocolo da BMW. Confira se a ignição está ligada e repita. Se continuar, o scanner provavelmente não serve para as funções BMW (registro de bateria, adaptações).' };
+      }
+    }
+    S.tests.bmw = res; save();
+    rBody(bmwHTML(res) + '<button class="btn" id="bDone">Fechar</button>');
+    $('#rClose').textContent = 'Fechar';
+    await waitBtn('bDone').catch(() => {});
+    runnerClose(); render();
+  } catch (e) { runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+  finally { if (prepared) { try { await elm.bmwRestore(); } catch {} } }
+}
+function bmwHTML(r) {
+  const v = r.verdict || { level: 'warn', title: '—', text: '' };
+  return `<div class="verdict ${v.level}"><strong>${esc(v.title)}</strong>${esc(v.text)}</div>
+    <table class="kv"><tr><td>Scanner</td><td>${esc(r.ver || '—')}</td></tr>
+      ${r.prep ? `<tr><td>Endereço estendido (ATCEA)</td><td><span class="tag ${r.prep.cea ? 'ok' : 'bad'}">${r.prep.cea ? 'aceito' : 'não aceito'}</span></td></tr>
+      <tr><td>Controle de fluxo (ATFCSM)</td><td><span class="tag ${r.prep.fcsm ? 'ok' : 'warn'}">${r.prep.fcsm ? 'aceito' : 'não aceito'}</span></td></tr>` : ''}
+      ${r.mods.map(m => `<tr><td>${esc(m.name)}</td><td><span class="tag ${m.ok ? (m.positive ? 'ok' : 'warn') : 'bad'}">${m.ok ? (m.positive ? 'respondeu' : 'respondeu (recusou: ' + (NRC[m.nrc] || '0x' + hex2(m.nrc || 0)) + ')') : 'sem resposta'}</span>
+        ${m.ok && m.ascii ? `<div class="small muted" style="margin-top:4px;word-break:break-all">${esc(m.ascii.slice(0, 60))}</div>` : ''}</td></tr>`).join('')}</table>
+    <p class="small muted">“Recusou” também prova que o scanner conversa com o módulo: ele entendeu o pedido e respondeu. A troca completa de mensagens fica no registro abaixo.</p>`;
+}
+
 /* ---------- Plano guiado: mistura e sondas ---------- */
 const MIX_CODES = /^P004[01]$|^P003\d$|^P01[3-6]\d$|^P017[0-5]$|^P21[7-9]\d$|^P227\d$|^P04[45]\d$/;
 function mixRelevant() {
@@ -2132,6 +2238,14 @@ function buildReport() {
       L.push('');
     }
   }
+  if (t.bmw) {
+    const r = t.bmw;
+    L.push(`== COMPATIBILIDADE BMW (${when(r.when)}${r.demo ? ', DEMO' : ''}) – só leitura, pedido 1A 80`);
+    if (r.prep) L.push(`Scanner ${r.ver} | ATCEA ${r.prep.cea ? 'aceito' : 'NÃO aceito'} | ATFCSM ${r.prep.fcsm ? 'aceito' : 'não aceito'}`);
+    r.mods.forEach(m => L.push(`  ${m.name} (${hex2(m.addr)}): ${m.ok ? (m.positive ? 'respondeu' : 'recusou ' + hex2(m.nrc || 0)) + (m.complete ? '' : ' (incompleta)') + ` em ${m.tries} tentativa(s)` : 'sem resposta (' + (m.err || '') + ')'}${m.ascii ? ' | ' + m.ascii.slice(0, 50) : ''}`));
+    L.push('Resultado: ' + (r.verdict?.title || '') + '. ' + (r.verdict?.text || ''));
+    L.push('');
+  }
   if (t.perf?.length) {
     L.push('== DESEMPENHO');
     t.perf.slice(0, 8).forEach(x => L.push(`  ${when(x.when)}${x.demo ? ' (DEMO)' : ''}: ${x.kind === 'pedal' ? 'resposta do acelerador ' + fmt(x.ms, 0) + ' ms' : PERF[x.kind].n + ' ' + fmt(x.secs, 2) + ' s' + (x.maxRpm ? ', máx. ' + fmt(x.maxRpm, 0) + ' rpm' : '')}`));
@@ -2441,10 +2555,15 @@ function renderConn() {
     <tr><td>Scanner</td><td>${esc(i.ver || '—')}</td></tr><tr><td>Protocolo</td><td>${esc(i.proto || '—')}</td></tr>
     <tr><td>Sensores suportados</td><td>${S.supported.size || '—'}</td></tr></table>
     ${S.connected ? '<button class="btn secondary" id="bDisc">Desconectar</button>' : ''}</div>
+    <div class="card"><h2>Compatibilidade BMW <span class="tag ok" style="margin-left:0">só leitura</span></h2>
+      <p class="small muted">Testa se o scanner consegue conversar com os módulos da BMW (motor, CAS, câmbio) no protocolo próprio da marca. É o que decide se o Deep OBD vai conseguir registrar a bateria e zerar as adaptações com ele.</p>
+      ${S.tests.bmw ? `<details ${S.tests.bmw.verdict?.level === 'ok' ? '' : 'open'}><summary class="small">Último resultado (${esc(when(S.tests.bmw.when))})</summary>${bmwHTML(S.tests.bmw)}</details>` : ''}
+      <button class="btn" id="bBmw" ${!S.connected || S.busy ? 'disabled' : ''}>Testar compatibilidade BMW</button></div>
     <div class="card"><h2>Registro de comunicação</h2><p class="small muted">Se algo não funcionar, copie isto e mande para análise.</p>
     <pre class="log" id="logPre"></pre><button class="btn secondary" id="bLogCopy">Copiar registro</button></div>`;
   $('#logPre').textContent = LOG.slice(-300).join('\n');
   $('#bDisc')?.addEventListener('click', disconnect);
+  $('#bBmw')?.addEventListener('click', testBmw);
   $('#bLogCopy').onclick = e => copyText(LOG.join('\n'), e.target);
 }
 
