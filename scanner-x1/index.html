@@ -537,13 +537,21 @@ class ELM {
     return { ver, volt, proto: pname || ('protocolo ' + proto) };
   }
   // Lê os códigos de todos os módulos OBD que respondem (motor 7E8, câmbio 7E9…), com cabeçalho para saber quem é quem
-  async readAllModules() {
+  async readAllModules() { return this.readModesHdr([[3, 'stored'], [7, 'pending'], [0x0A, 'permanent']]); }
+  // Códigos de um modo (03/07/0A) só da central do motor (7E8), sem misturar pedaços de outros módulos
+  async readCodesHdr(mode) {
+    const mods = await this.readModesHdr([[mode, 'stored']]);
+    if (!mods) return null;
+    const eng = mods.find(m => m.id === '7E8');
+    return eng ? eng.stored : [...new Set(mods.flatMap(m => m.stored))];
+  }
+  async readModesHdr(list) {
     if (!(this.proto === '6' || this.proto === '8')) return null;
     const NAMES = { '7E8': 'Motor (DME)', '7E9': 'Câmbio (EGS)', '7EA': 'Módulo 7EA', '7EB': 'Módulo 7EB', '7EC': 'Módulo 7EC (provável câmbio)' };
     const mods = {};
     try {
       await this.at('ATH1'); await this.at('ATCRA'); await this.at('ATSH7DF');
-      for (const [mode, key] of [[3, 'stored'], [7, 'pending'], [0x0A, 'permanent']]) {
+      for (const [mode, key] of list) {
         let lines = [];
         try { lines = await this.send(hex2(mode), 8000); } catch { continue; }
         const buf = {};
@@ -848,8 +856,8 @@ const DETAIL = [
   [/^P017[24]$|^P2188$|^P2178$/, () => ({ what: 'Mistura rica: a central está tirando combustível e chegou ao limite.', causes: ['Válvula de purga do cânister travada aberta', 'Bico gotejando', 'Gasolina no óleo (muitos trajetos curtos)', 'Medidor de ar lendo a mais', 'Pressão de combustível alta', 'Sonda dianteira desviada'], urg: 'logo', urgTxt: 'Pode rodar com cuidado. Mistura rica por muito tempo estraga o catalisador e dilui o óleo.' })],
   [/^P001[0-5]$/, () => ({ what: 'O VANOS (variação do comando de válvulas) não está seguindo o que a central pede.', causes: ['Óleo baixo ou velho', 'Solenoide do VANOS sujo ou com defeito', 'Corrente de comando esticada (N46 tem fama disso)'], urg: 'logo', urgTxt: 'Confira o nível do óleo hoje. Barulho de corrente na partida a frio: leve logo à oficina.' })],
   [/^P001[67]$/, () => ({ what: 'A posição do comando não bate com a do virabrequim.', causes: ['Corrente de comando esticada ou pulou dente', 'Sensor do comando ou do virabrequim', 'VANOS travado'], urg: 'para', urgTxt: 'Se for a corrente, ela pode pular e causar dano grave no motor. Evite rodar até verificar.' })],
-  [/^P0030$|^P0036$|^P0135$|^P0141$/, () => ({ what: 'O aquecimento interno da sonda lambda falhou.', causes: ['Fusível do aquecimento das sondas', 'Conector ou chicote da sonda', 'Sonda com resistência interna queimada'], urg: 'ok', urgTxt: 'Pode rodar. A mistura fica pior com o motor frio.' })],
-  [/^P004[01]$/, () => ({ what: 'Os sinais das sondas não batem com o esperado (parecem trocados).', causes: ['Conectores da sonda dianteira e traseira invertidos', 'Chicote trocado após serviço no escapamento', 'Sonda com defeito'], urg: 'ok', urgTxt: 'Pode rodar. A mistura pode ficar errada.' })],
+  [/^P0030$|^P0036$|^P0135$|^P0141$/, c => ({ what: 'O aquecimento interno da sonda lambda falhou.', causes: [...(/P0036|P0141/.test(c) ? ['Carro sem catalisador: sonda traseira desligada, com emulador ou espaçador'] : []), 'Fusível do aquecimento das sondas', 'Conector ou chicote da sonda', 'Sonda com resistência interna queimada'], urg: 'ok', urgTxt: 'Pode rodar. A mistura fica pior com o motor frio.' })],
+  [/^P004[01]$/, () => ({ what: 'Os sinais das sondas não batem com o esperado (parecem trocados).', causes: ['Carro sem catalisador: a sonda traseira passa a ver o mesmo que a dianteira', 'Conectores da sonda dianteira e traseira invertidos', 'Chicote trocado após serviço no escapamento', 'Sonda com defeito'], urg: 'ok', urgTxt: 'Pode rodar. A mistura pode ficar errada.' })],
   [/^P01[3-5]\d$/, () => ({ what: 'Problema no sinal de uma sonda lambda.', causes: ['Sonda envelhecida ou contaminada', 'Aquecimento da sonda', 'Vazamento no escapamento antes da sonda', 'Chicote ou conector'], urg: 'ok', urgTxt: 'Pode rodar, mas o consumo e a mistura pioram.' })],
   [/^P010[0-3]$/, () => ({ what: 'O sinal do medidor de massa de ar está fora do esperado.', causes: ['Medidor sujo ou paralelo', 'Conector', 'Entrada de ar depois do medidor', 'Filtro de ar muito sujo'], urg: 'logo', urgTxt: 'Pode rodar. A central usa um valor calculado no lugar.' })],
   [/^P011[1-3]$/, () => ({ what: 'O sensor de temperatura do ar admitido está fora da faixa.', causes: ['Sensor (no N46 fica junto do medidor de ar)', 'Conector'], urg: 'ok', urgTxt: 'Pode rodar.' })],
@@ -922,6 +930,11 @@ function genericDesc(code) {
   return ({ '0': 'Ar/combustível e emissões', '1': 'Medição de ar e combustível', '2': 'Ar/combustível (injetores)', '3': 'Ignição / falhas de ignição', '4': 'Controle de emissões', '5': 'Velocidade e marcha lenta', '6': 'Central e saídas', '7': 'Câmbio', '8': 'Câmbio', '9': 'Câmbio', 'A': 'Sistema híbrido' }[code[2]] || 'Código genérico');
 }
 async function readCodes(mode) {
+  // Com mais de um módulo respondendo (no X1: motor 7E8 e 7EC), a resposta sem cabeçalho mistura os pedaços
+  // e gera códigos falsos (ex.: C0700) ou esconde códigos. Por isso lê com o ID de cada módulo.
+  if (S.elm.isCAN) {
+    try { const c = await S.elm.readCodesHdr(mode); if (c) return c; } catch (e) { log('i', 'Leitura com cabeçalho falhou: ' + e.message); }
+  }
   const r = await S.elm.req(hex2(mode), 8000);
   const codes = [];
   for (const f of r.frames) {
