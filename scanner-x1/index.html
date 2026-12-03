@@ -178,6 +178,7 @@ canvas#chart{background:linear-gradient(180deg,#0d131b,#0a0e14);border:1px solid
 
   <section id="tab-diag"></section>
   <section id="tab-live" hidden></section>
+  <section id="tab-trip" hidden></section>
   <section id="tab-tests" hidden></section>
   <section id="tab-report" hidden></section>
   <section id="tab-conn" hidden></section>
@@ -186,6 +187,7 @@ canvas#chart{background:linear-gradient(180deg,#0d131b,#0a0e14);border:1px solid
 <nav class="tabs" id="tabs">
   <button data-tab="diag" class="active"><svg viewBox="0 0 24 24"><path d="M5 9h2l1-3h6l1 3h2a2 2 0 0 1 2 2v5H3v-5a2 2 0 0 1 2-2z"/><path d="M7 16v2M17 16v2M12 10v3"/></svg>Diagnóstico</button>
   <button data-tab="live"><svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 5-7 4 5"/></svg>Ao vivo</button>
+  <button data-tab="trip"><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h6a4 4 0 0 0 0-8h-4a4 4 0 0 1 0-8h6"/></svg>Percurso</button>
   <button data-tab="tests"><svg viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg>Testes</button>
   <button data-tab="report"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg>Relatório</button>
   <button data-tab="conn"><svg viewBox="0 0 24 24"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></svg>Conexão</button>
@@ -259,6 +261,12 @@ class BleTransport {
     this.device = dev;
     log('BLE', 'Dispositivo escolhido: ' + (dev.name || dev.id));
     dev.addEventListener('gattserverdisconnected', () => this.onDisconnect());
+    await this.attach();
+  }
+  // Reconecta no mesmo scanner já escolhido, sem abrir a lista do Chrome de novo
+  async reconnect() { if (!this.device) throw new Error('Nenhum scanner escolhido'); await this.attach(); }
+  async attach() {
+    const dev = this.device;
     const server = await dev.gatt.connect();
     let services = [];
     try { services = await server.getPrimaryServices(); } catch (e) { log('BLE', 'Lista de serviços falhou: ' + e.message); }
@@ -313,8 +321,9 @@ class DemoTransport {
     const now = Date.now(), dt = (now - this.last) / 1000; this.last = now;
     this.rpm += (this.targetRpm - this.rpm) * Math.min(1, dt * 1.5);
     const k = FAST ? 5 : 1; // acelerada simulada: ~10,8 s de 0 a 100 km/h (5x mais rápido nos testes automáticos)
-    this.speed = this.accelOn ? this.speed + dt * k * (12 - 0.05 * this.speed) : Math.max(0, this.speed - dt * k * 6);
+    this.speed = this.accelOn ? this.speed + dt * k * (12 - 0.05 * this.speed) : this.cruise ? this.speed : Math.max(0, this.speed - dt * k * 6);
     if (this.accelOn) this.rpm = 2200 + (this.speed % 45) * 80;
+    else if (this.speed > 3) this.rpm = 1150 + this.speed * 18;
     for (const b of this.bad) {
       this.acc[b - 1] += (this.rpm < 1300 ? 0.9 : 0.3) * dt;
       while (this.acc[b - 1] >= 1) { this.acc[b - 1] -= 1; this.counts[b - 1]++; }
@@ -943,6 +952,7 @@ async function connect(demo) {
   $('#errBox').innerHTML = '';
   if (!demo && !navigator.bluetooth) { showErr('Este navegador não tem Bluetooth para páginas. No Android, abra no Google Chrome. No iPhone, use o app Bluefy.'); return; }
   const tr = demo ? new DemoTransport() : new BleTransport();
+  S.manualDisc = false;
   try {
     setStatus('Conectando…', 'busy'); S.busy = true; render();
     await tr.connect();
@@ -972,8 +982,28 @@ function onDisconnected() {
   setStatus('Desconectado');
   log('BLE', 'Conexão encerrada');
   render();
+  if (!S.manualDisc && !S.demo) autoReconnect().then(ok => { if (ok) render(); });
 }
-function disconnect() { stopLive(); S.connected = false; try { S.tr?.disconnect(); } catch {} setStatus('Desconectado'); render(); }
+function disconnect() { S.manualDisc = true; stopLive(); S.connected = false; try { S.tr?.disconnect(); } catch {} setStatus('Desconectado'); render(); }
+// Reconexão automática: até 5 tentativas no mesmo scanner, refazendo a inicialização do ELM
+async function autoReconnect(tries = 5) {
+  if (S.reconnecting || !S.tr?.reconnect) return false;
+  S.reconnecting = true;
+  try {
+    for (let i = 1; i <= tries && !S.manualDisc; i++) {
+      setStatus(`Reconectando (${i}/${tries})…`, 'busy');
+      try {
+        await S.tr.reconnect();
+        const elm = new ELM(S.tr); S.elm = elm;
+        S.info = await elm.init(m => setStatus(m, 'busy'));
+        S.supported = await elm.loadSupported();
+        S.connected = true; setStatus('Conectado', 'on'); log('BLE', `Reconectado na tentativa ${i}`);
+        return true;
+      } catch (e) { log('BLE', `Reconexão ${i} falhou: ${e.message}`); await sleep(3000); }
+    }
+    setStatus('Desconectado'); return false;
+  } finally { S.reconnecting = false; }
+}
 function requireConn() { if (!S.connected) { showErr('Conecte o scanner primeiro (aba Diagnóstico).'); return false; } return true; }
 
 /* =========================================================================
@@ -2175,6 +2205,221 @@ function bindPlan(el) {
 /* =========================================================================
    Relatório
    ========================================================================= */
+/* =========================================================================
+   Percurso: grava tudo durante uma volta e gera o relatório do caminho
+   ========================================================================= */
+const TRIP_KEY = 'scannerx1.trips';
+function loadTrips() { try { return JSON.parse(localStorage.getItem(TRIP_KEY) || '[]'); } catch { return []; } }
+function saveTrips(a) { for (let n = Math.min(a.length, 8); n >= 0; n--) { try { localStorage.setItem(TRIP_KEY, JSON.stringify(a.slice(0, n))); return; } catch {} } }
+const TRIP_PIDS = [[0x0C, 'rpm'], [0x0D, 'spd'], [0x04, 'load'], [0x05, 'ect'], [0x06, 'stft'], [0x07, 'ltft'], [0x10, 'maf'], [0x42, 'v'], [0x49, 'ped'], [0x0F, 'iat'], [0x5C, 'oil']];
+// Trepidação: acelerômetro do celular (preso no suporte). Índice = vibração média (m/s²) desde a última leitura.
+const VIB = { handler: null, buf: [], mean: null };
+function vibStart() {
+  if (!('DeviceMotionEvent' in window)) return false;
+  VIB.buf = []; VIB.mean = null;
+  VIB.handler = e => {
+    const a = e.accelerationIncludingGravity || e.acceleration; if (!a || a.x == null) return;
+    const m = Math.hypot(a.x, a.y, a.z); VIB.mean = VIB.mean == null ? m : VIB.mean * 0.97 + m * 0.03;
+    VIB.buf.push(m - VIB.mean); if (VIB.buf.length > 800) VIB.buf.shift();
+  };
+  window.addEventListener('devicemotion', VIB.handler); return true;
+}
+function vibRead() { if (VIB.buf.length < 5) return null; const r = Math.sqrt(avg(VIB.buf.map(x => x * x))); VIB.buf = []; return r; }
+function vibStop() { if (VIB.handler) window.removeEventListener('devicemotion', VIB.handler); VIB.handler = null; }
+const condOf = r => !num(r.rpm) || r.rpm < 500 ? 'desligado' : (r.spd ?? 0) < 2 && r.rpm < 1100 ? 'lenta' : num(r.load) && r.load >= 60 ? 'carga' : 'cruzeiro';
+const COND_N = { lenta: 'marcha lenta', cruzeiro: 'velocidade constante', carga: 'aceleração / subida', desligado: 'motor desligado' };
+
+function tripEvent(lv, kind, txt, r) {
+  const T = S.trip; if (!T) return;
+  const ctx = r ? { rpm: r.rpm, spd: r.spd, load: r.load, cond: condOf(r) } : null;
+  T.events.push({ t: Date.now(), km: +T.km.toFixed(2), lv, kind, txt, ctx });
+  renderTripLive();
+}
+function tripCool(key, ms) { const T = S.trip, now = Date.now(); if (T.cool[key] && now - T.cool[key] < ms) return false; T.cool[key] = now; return true; }
+function tripCheck(r) {
+  const T = S.trip, R = T.rows, on = num(r.rpm) && r.rpm > 500;
+  const since = (pred, secs) => { let t = null; for (let i = R.length - 1; i >= 0 && pred(R[i]); i--) t = R[i].t; return t != null && r.t - t >= secs * 1000; };
+  if (num(r.ect) && r.ect >= 115 && tripCool('ect115', 120000)) tripEvent('bad', 'temp', `Motor superaquecendo: ${fmt(r.ect, 0)} °C. Pare assim que puder.`, r);
+  else if (num(r.ect) && r.ect >= 110 && tripCool('ect110', 180000)) tripEvent('warn', 'temp', `Motor quente: ${fmt(r.ect, 0)} °C.`, r);
+  if (num(r.oil) && r.oil >= 135 && tripCool('oil', 180000)) tripEvent('warn', 'temp', `Óleo muito quente: ${fmt(r.oil, 0)} °C.`, r);
+  if (on && since(x => num(x.v) && x.v < 13.2 && x.rpm > 500, 20) && tripCool('vlow', 180000)) tripEvent('warn', 'volt', `Alternador não está carregando: ${fmt(r.v, 1)} V com o motor ligado há mais de 20 s (normal 13,8 a 14,8 V).`, r);
+  if (num(r.v) && r.v > 15.2 && tripCool('vhigh', 120000)) tripEvent('bad', 'volt', `Tensão alta: ${fmt(r.v, 1)} V. Regulador do alternador pode danificar módulos.`, r);
+  const tot = x => num(x.stft) && num(x.ltft) ? x.stft + x.ltft : null;
+  if (on && since(x => num(tot(x)) && tot(x) < -15, 20) && tripCool('rich', 120000)) tripEvent('warn', 'mix', `Mistura rica: correção ${sgn(tot(r))}% em ${COND_N[condOf(r)]}.`, r);
+  if (on && since(x => num(tot(x)) && tot(x) > 15, 20) && tripCool('lean', 120000)) tripEvent('warn', 'mix', `Mistura pobre: correção ${sgn(tot(r))}% em ${COND_N[condOf(r)]}.`, r);
+  // marcha lenta irregular: últimos ~10 s parado em lenta
+  const idle = R.filter(x => r.t - x.t <= 10000 && condOf(x) === 'lenta');
+  if (idle.length >= 6 && condOf(r) === 'lenta') {
+    const s = sd(idle.map(x => x.rpm));
+    if (s > 40 && tripCool('rough', 60000)) tripEvent('warn', 'rough', `Marcha lenta irregular (trepidação): rotação variando ±${fmt(s, 0)} rpm parado.`, r);
+  }
+}
+async function tripSlow(final) {
+  const T = S.trip;
+  if (T.misCyls.length) {
+    const inc = [];
+    for (const c of T.misCyls) {
+      const m = await readMisfire(0xA1 + c).catch(() => null);
+      if (!m || !num(m.cur)) continue;
+      if (T.misLast[c] == null) T.misLast[c] = m.cur;
+      let d = m.cur - T.misLast[c]; if (d < 0) d = m.cur; // contador zerou no meio
+      T.misLast[c] = m.cur;
+      if (d > 0) { T.misTot[c] = (T.misTot[c] || 0) + d; inc.push([c, d]); }
+    }
+    if (inc.length) {
+      const last = T.rows.slice(-8), r = last[last.length - 1] || {};
+      const n = inc.reduce((a, b) => a + b[1], 0);
+      tripEvent(n >= 10 ? 'bad' : 'warn', 'misfire', `Falha de ignição: ${inc.map(([c, d]) => `cilindro ${c} (${d})`).join(', ')}, em ${COND_N[condOf(r)]} a ~${fmt(avg(last.map(x => x.rpm)), 0)} rpm e ${fmt(avg(last.map(x => x.spd)), 0)} km/h.`, r);
+    }
+  }
+  if (final || Date.now() - T.lastCodes > (FAST ? 8000 : 60000)) {
+    T.lastCodes = Date.now();
+    const pend = await readCodes(7).catch(() => []);
+    const novo = pend.filter(c => !T.codes0.includes(c) && !T.codesSeen.includes(c));
+    if (novo.length) { T.codesSeen.push(...novo); tripEvent('bad', 'code', `Código novo apareceu no caminho: ${novo.map(c => `${c} (${codeInfo(c).desc})`).join(', ')}.`, T.rows[T.rows.length - 1]); }
+  }
+  if (has(0x2F)) { const f = await readPid(0x2F).catch(() => null); if (num(f)) { if (T.fuel0 == null) T.fuel0 = f; T.fuel1 = f; } }
+}
+async function startTrip() {
+  if (!requireConn()) return;
+  if (S.trip?.on) return;
+  stopLive();
+  const refuel = !!$('#tripRefuel')?.checked;
+  S.trip = { on: true, t0: Date.now(), rows: [], events: [], km: 0, fuelL: 0, cool: {}, misCyls: [], misLast: {}, misTot: {}, codes0: [], codesSeen: [], lastCodes: Date.now(), drops: 0, refuel, demo: S.demo, vib: vibStart() };
+  wake(true); showTab('trip'); renderTrip();
+  setStatus('Gravando percurso…', 'on');
+  try {
+    if (S.misfireMids === undefined) S.misfireMids = await misfireSupport().catch(() => []);
+    S.trip.misCyls = (S.misfireMids || []).filter(m => m >= 0xA2 && m <= 0xA5).map(m => m - 0xA1);
+    S.trip.codes0 = [...await readCodes(3).catch(() => []), ...await readCodes(7).catch(() => [])];
+    await tripSlow(false);
+  } catch (e) { log('i', 'Preparação do percurso: ' + e.message); }
+  if (S.demo) demoDrive(true);
+  tripLoop();
+}
+async function tripLoop() {
+  const T = S.trip, o2 = frontO2();
+  let lastSlow = Date.now(), prevT = Date.now();
+  while (T.on) {
+    if (!S.connected) {
+      if (!T.dropped) { T.dropped = true; T.drops++; tripEvent('warn', 'conn', 'A conexão com o scanner caiu. Tentando reconectar…'); }
+      await sleep(1000); prevT = Date.now(); continue;
+    }
+    if (T.dropped) { T.dropped = false; tripEvent('ok', 'conn', 'Reconectado. Gravação continua.'); }
+    const r = { t: Date.now() };
+    for (const [p, k] of TRIP_PIDS) { if (!T.on || !S.connected) break; if (has(p)) r[k] = await readPid(p).catch(() => null); }
+    if (!T.on) break;
+    if (o2 && S.connected) r.o2 = await readPid(o2).catch(() => null);
+    r.vib = vibRead();
+    const dt = (r.t - prevT) / 1000; prevT = r.t;
+    if (num(r.spd)) T.km += r.spd * dt / 3600;
+    const cut = num(r.ped) && r.ped < 3 && num(r.rpm) && r.rpm > 1300 && (r.spd ?? 0) > 5; // corte de combustível na desaceleração
+    if (num(r.maf) && !cut) T.fuelL += r.maf * dt / (14.7 * 745);
+    T.rows.push(r);
+    tripCheck(r);
+    if (Date.now() - lastSlow > (FAST ? 5000 : 30000)) { lastSlow = Date.now(); await tripSlow(false).catch(() => {}); }
+    renderTripLive(r);
+  }
+}
+async function stopTrip() {
+  const T = S.trip; if (!T?.on) return;
+  T.on = false;
+  if (S.demo) demoDrive(false);
+  const box = $('#tripLive'); if (box) box.innerHTML = '<p class="muted">Encerrando: lendo os contadores de falha e os códigos finais…</p>';
+  await sleep(1500);
+  if (S.connected) { try { await tripSlow(true); T.codesEnd = { stored: await readCodes(3), pending: await readCodes(7) }; } catch (e) { log('i', 'Final do percurso: ' + e.message); } }
+  vibStop(); wake(false);
+  const trip = { id: T.t0, t0: T.t0, t1: Date.now(), demo: T.demo, refuel: T.refuel, km: T.km, fuelL: T.fuelL, fuel0: T.fuel0, fuel1: T.fuel1, misTot: T.misTot, misCyls: T.misCyls,
+    codes0: T.codes0, codesEnd: T.codesEnd || null, events: T.events, drops: T.drops, vib: T.vib,
+    rows: downsample(T.rows, 1500).map(r => { const o = { t: r.t }; for (const k in r) if (k !== 't' && num(r[k])) o[k] = +r[k].toFixed(k === 'v' || k === 'o2' ? 3 : 2); return o; }) };
+  const trips = loadTrips();
+  trip.sum = tripSummary(trip, trips.find(x => x.demo === trip.demo));
+  trips.unshift(trip); saveTrips(trips);
+  S.trip = null; S.tripView = trip.id;
+  if (S.connected) setStatus(S.demo ? 'Demonstração' : 'Conectado', 'on');
+  renderTrip(); render();
+}
+function downsample(a, max) { if (a.length <= max) return a; const step = a.length / max, out = []; for (let i = 0; i < max; i++) out.push(a[Math.floor(i * step)]); return out; }
+function tripSummary(tp, prev) {
+  const R = tp.rows, run = R.filter(r => num(r.rpm) && r.rpm > 500);
+  const col = (rs, k) => rs.map(r => r[k]).filter(num);
+  const mx = (rs, k) => { const a = col(rs, k); return a.length ? Math.max(...a) : NaN; }, mn = (rs, k) => { const a = col(rs, k); return a.length ? Math.min(...a) : NaN; };
+  const tot = rs => avg(rs.map(r => num(r.stft) && num(r.ltft) ? r.stft + r.ltft : null).filter(num));
+  const by = c => run.filter(r => condOf(r) === c);
+  const idle = by('lenta'), cruise = by('cruzeiro'), load = by('carga'), moving = R.filter(r => (r.spd ?? 0) > 2);
+  const dur = (tp.t1 - tp.t0) / 1000;
+  const s = {
+    dur, km: tp.km, vmax: mx(R, 'spd'), vavg: avg(col(moving, 'spd')), rpmMax: mx(R, 'rpm'),
+    ectMax: mx(R, 'ect'), ectEnd: col(R, 'ect').slice(-1)[0], oilMax: mx(R, 'oil'),
+    vMin: mn(run, 'v'), vAvg: avg(col(run, 'v')), vMax: mx(run, 'v'),
+    trIdle: tot(idle), trCruise: tot(cruise), trLoad: tot(load), ltft: avg(col(run, 'ltft')),
+    mafIdle: avg(col(idle, 'maf')), idleRpm: avg(col(idle, 'rpm')),
+    idleSd: (() => { const a = []; for (let i = 0; i + 8 <= idle.length; i += 8) a.push(sd(idle.slice(i, i + 8).map(r => r.rpm))); return a.length ? avg(a) : NaN; })(),
+    vibIdle: avg(col(idle, 'vib')), vibMove: avg(col(moving, 'vib')),
+    misTot: tp.misTot || {}, misSum: Object.values(tp.misTot || {}).reduce((a, b) => a + b, 0),
+    fuelL: tp.fuelL, kml: tp.fuelL > 0.02 ? tp.km / tp.fuelL : NaN,
+    newCodes: [...new Set(tp.events.filter(e => e.kind === 'code').flatMap(e => (e.txt.match(/[PCBU][0-9A-F]{4}/g) || [])))],
+    nIdle: idle.length, nCruise: cruise.length, nLoad: load.length,
+  };
+  const F = [], add = (lv, t, x) => F.push({ lv, t, x });
+  if (s.misSum > 0) {
+    const cyl = Object.entries(s.misTot).sort((a, b) => b[1] - a[1]);
+    const evs = tp.events.filter(e => e.kind === 'misfire'), conds = {}; evs.forEach(e => { const c = e.ctx?.cond || '?'; conds[c] = (conds[c] || 0) + 1; });
+    const topCond = Object.entries(conds).sort((a, b) => b[1] - a[1])[0];
+    add(s.misSum >= 10 ? 'bad' : 'warn', `Falhas de ignição no caminho: ${s.misSum}`, `Por cilindro: ${cyl.map(([c, n]) => `cil. ${c} = ${n}`).join(', ')}. ${topCond ? `Aconteceram mais em ${COND_N[topCond[0]] || topCond[0]}. ` : ''}${cyl.length === 1 || cyl[0][1] >= 0.7 * s.misSum ? `Concentradas no cilindro ${cyl[0][0]}: bobina, vela, óleo no poço da vela ou bico desse cilindro.` : 'Espalhadas: suspeite de causa comum (tensão, mistura, ar falso).'}`);
+  } else if (tp.misCyls?.length) add('ok', 'Nenhuma falha de ignição no percurso', 'Os contadores dos cilindros não subiram.');
+  if (num(s.vAvg) && s.vAvg < 13.4) add('warn', `Alternador carregando pouco (média ${fmt(s.vAvg, 1)} V rodando)`, `Mínimo ${fmt(s.vMin, 1)} V, máximo ${fmt(s.vMax, 1)} V. O normal é 13,8 a 14,8 V. Teste bateria e alternador: tensão baixa enfraquece a faísca.`);
+  else if (num(s.vAvg)) add('ok', `Carga elétrica normal (média ${fmt(s.vAvg, 1)} V)`, '');
+  const trTxt = [['lenta', s.trIdle], ['velocidade constante', s.trCruise], ['aceleração', s.trLoad]].filter(x => num(x[1])).map(([n, v]) => `${n} ${sgn(v)}%`).join(', ');
+  const bad = [s.trIdle, s.trCruise, s.trLoad].filter(num);
+  if (bad.some(v => Math.abs(v) > 10)) {
+    const rich = avg(bad) < 0, onlyIdle = num(s.trIdle) && Math.abs(s.trIdle) > 10 && [s.trCruise, s.trLoad].filter(num).every(v => Math.abs(v) <= 10);
+    add('warn', `Mistura ${rich ? 'rica' : 'pobre'} no percurso`, `Correção total: ${trTxt}. ${rich ? (onlyIdle ? 'Só na lenta: válvula de purga do cânister ou bico gotejando.' : 'Em toda a faixa: gasolina no óleo, medidor de ar, pressão de combustível ou sonda.') : (onlyIdle ? 'Só na lenta: entrada falsa de ar.' : 'Em toda a faixa: combustível chegando pouco ou medidor de ar.')}`);
+  } else if (trTxt) add('ok', 'Mistura dentro do normal', `Correção total: ${trTxt}.`);
+  if (num(s.ectMax) && s.ectMax >= 110) add(s.ectMax >= 115 ? 'bad' : 'warn', `Temperatura do motor chegou a ${fmt(s.ectMax, 0)} °C`, 'Confira o nível de água com o motor frio, a bomba d\'água elétrica e a ventoinha.');
+  else if (num(s.ectMax) && s.ectMax < 80 && dur > 600) add('warn', `Motor não esquentou (máximo ${fmt(s.ectMax, 0)} °C em ${fmt(dur / 60, 0)} min)`, 'Termostato elétrico travado aberto é comum no N46.');
+  if (num(s.idleSd) && s.idleSd > 35) add('warn', `Marcha lenta irregular (±${fmt(s.idleSd, 0)} rpm parado)`, 'Trepidação parado. Com falha de ignição junto, o cilindro que falha é o primeiro suspeito; sem falha, ar falso ou Valvetronic.');
+  if (num(s.vibIdle) && num(s.vibMove) && s.vibIdle > 0.25 && s.vibIdle > 0.6 * s.vibMove) add('warn', `Celular sentiu bastante vibração parado (índice ${fmt(s.vibIdle, 2)})`, 'Com o celular firme no suporte, vibração alta em marcha lenta indica motor trepidando (falha, coxim do motor gasto).');
+  if (s.newCodes.length) add('bad', `Códigos novos no caminho: ${s.newCodes.join(', ')}`, 'Veja a explicação de cada um na aba Diagnóstico.');
+  if (tp.drops) add('warn', `A conexão caiu ${tp.drops} vez(es)`, 'Partes do percurso podem ter ficado sem dados.');
+  if (tp.refuel && prev?.sum) {
+    const d = num(s.trIdle) && num(prev.sum.trIdle) ? s.trIdle - prev.sum.trIdle : null, dm = s.misSum - (prev.sum.misSum || 0);
+    if ((num(d) && Math.abs(d) > 5) || dm > 5) add('warn', 'Mudou depois de abastecer: suspeite do combustível', `Comparado ao percurso anterior: correção na lenta ${num(d) ? sgn(d) + ' pontos' : '—'}, falhas ${dm >= 0 ? '+' : ''}${dm}. Se piorou logo depois de abastecer, o combustível pode ser ruim; abasteça em outro posto e compare.`);
+    else add('ok', 'Depois de abastecer, nada mudou', 'Mistura e falhas parecidas com o percurso anterior: sem sinal de combustível ruim.');
+  }
+  s.findings = F;
+  s.level = F.some(f => f.lv === 'bad') ? 'bad' : F.some(f => f.lv === 'warn') ? 'warn' : 'ok';
+  return s;
+}
+function tripText(tp) {
+  const s = tp.sum, L = [];
+  L.push(`== PERCURSO ${new Date(tp.t0).toLocaleString('pt-BR')}${tp.demo ? ' (DEMO)' : ''}${tp.refuel ? ' – depois de abastecer' : ''}`);
+  L.push(`${fmt(s.km, 1)} km em ${fmt(s.dur / 60, 0)} min | vel. média ${fmt(s.vavg, 0)} km/h, máx ${fmt(s.vmax, 0)} | rotação máx ${fmt(s.rpmMax, 0)}`);
+  L.push(`Motor máx ${fmt(s.ectMax, 0)} °C${num(s.oilMax) ? ` | óleo máx ${fmt(s.oilMax, 0)} °C` : ''} | bateria rodando ${fmt(s.vMin, 1)}–${fmt(s.vMax, 1)} V (média ${fmt(s.vAvg, 1)})`);
+  L.push(`Correção total: lenta ${sgn(s.trIdle)}% | cruzeiro ${sgn(s.trCruise)}% | carga ${sgn(s.trLoad)}% | MAF lenta ${fmt(s.mafIdle, 1)} g/s`);
+  L.push(`Falhas por cilindro: ${Object.keys(s.misTot).length ? Object.entries(s.misTot).map(([c, n]) => `cil${c}=${n}`).join(' ') : 'nenhuma'}${tp.misCyls?.length ? '' : ' (carro não informa)'}`);
+  L.push(`Consumo estimado: ${fmt(s.fuelL, 2)} L${num(s.kml) ? ` (~${fmt(s.kml, 1)} km/L)` : ''}${num(tp.fuel0) ? ` | tanque ${fmt(tp.fuel0, 0)}% → ${fmt(tp.fuel1, 0)}%` : ''}`);
+  if (num(s.vibIdle)) L.push(`Vibração do celular: parado ${fmt(s.vibIdle, 2)} | andando ${fmt(s.vibMove, 2)}`);
+  L.push('O que deu problema no caminho:');
+  s.findings.forEach(f => L.push(`  [${({ ok: 'ok', warn: 'atenção', bad: 'PROBLEMA' })[f.lv]}] ${f.t}${f.x ? ': ' + f.x : ''}`));
+  if (tp.events.length) { L.push('Linha do tempo:'); tp.events.forEach(e => L.push(`  ${new Date(e.t).toLocaleTimeString('pt-BR')} km ${fmt(e.km, 1)}: ${e.txt}`)); }
+  if (tp.codesEnd) L.push(`Códigos no fim: armazenados ${tp.codesEnd.stored.join(', ') || 'nenhum'} | pendentes ${tp.codesEnd.pending.join(', ') || 'nenhum'}`);
+  return L.join('\n');
+}
+function tripCSV(tp) {
+  const keys = ['rpm', 'spd', 'load', 'ect', 'oil', 'stft', 'ltft', 'maf', 'v', 'ped', 'iat', 'o2', 'vib'];
+  const lines = [['hora', ...keys].join(';'), ...tp.rows.map(r => [new Date(r.t).toLocaleTimeString('pt-BR'), ...keys.map(k => num(r[k]) ? String(r[k]).replace('.', ',') : '')].join(';'))];
+  download('percurso-' + new Date(tp.t0).toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.csv', '﻿' + lines.join('\n'), 'text/csv');
+}
+// Modo demonstração: simula uma volta (acelera, mantém, desacelera, para)
+function demoDrive(on) {
+  const tr = S.tr; if (!tr) return;
+  clearInterval(S.demoDriveT); S.demoDriveT = null;
+  if (!on) { tr.accelOn = false; tr.cruise = false; tr.speed = 0; return; }
+  let k = 0;
+  S.demoDriveT = setInterval(() => { const ph = k++ % 24; tr.accelOn = ph < 5; tr.cruise = ph >= 5 && ph < 14; }, 500);
+}
+
 function buildReport() {
   const L = [], sc = S.scan, t = S.tests;
   L.push('RELATÓRIO – BMW X1 sDrive18i 2013 (motor N46) – Scanner X1');
@@ -2286,6 +2531,8 @@ function buildReport() {
   const pa = t.plan?.ans || {};
   const ansL = Object.entries(pa).map(([k, v]) => { const o = (PLAN_OPTS[k] || []).find(x => x[0] === v); return o ? `  ${({ wells: 'Poços/velas', inj: 'Bicos', comp: 'Compressão' })[k]}: ${o[1]}` : null; }).filter(Boolean);
   if (ansL.length) { L.push('== INSPEÇÕES (plano guiado)'); L.push(...ansL); L.push(''); }
+  const lastTrip = loadTrips()[0];
+  if (lastTrip?.sum) { L.push(tripText(lastTrip)); L.push(''); }
   if (S.lastLive) {
     L.push('== ÚLTIMA LEITURA AO VIVO (' + new Date(S.lastLive.t).toLocaleString('pt-BR') + ')');
     Object.keys(S.lastLive).filter(k => k !== 't').forEach(k => { const p = +k; if (PID[p] && num(S.lastLive[k])) L.push(`  ${PID[p].n}: ${pidText(p, S.lastLive[k])} ${PID[p].txt ? '' : PID[p].u}`); });
@@ -2317,14 +2564,113 @@ async function shareReport() {
 async function wake(on) {
   try {
     if (on && 'wakeLock' in navigator && !S.wakeLock) { S.wakeLock = await navigator.wakeLock.request('screen'); S.wakeLock.addEventListener('release', () => S.wakeLock = null); }
-    if (!on && S.wakeLock && !S.live.on && $('#runner').hidden) { await S.wakeLock.release(); S.wakeLock = null; }
+    if (!on && S.wakeLock && !S.live.on && !S.trip?.on && $('#runner').hidden) { await S.wakeLock.release(); S.wakeLock = null; }
   } catch {}
 }
 
 /* =========================================================================
    Telas
    ========================================================================= */
-function render() { renderDiag(); renderLive(); renderTests(); renderReport(); renderConn(); }
+function render() { renderDiag(); renderLive(); renderTrip(); renderTests(); renderReport(); renderConn(); }
+
+/* ---------- Aba Percurso ---------- */
+const durTxt = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, '0')}`; };
+function renderTrip() {
+  const el = $('#tab-trip'); if (!el) return;
+  const T = S.trip;
+  if (T?.on) {
+    el.innerHTML = `<div class="lv-top"><h2>Gravando percurso</h2><span class="chip ok"><i></i>ao vivo</span></div>
+      <div class="gauges">
+        <div class="gauge"><div style="padding:18px 0 8px"><div class="small muted">TEMPO</div><b id="tpTime" style="font-size:34px;font-variant-numeric:tabular-nums">0:00</b></div></div>
+        <div class="gauge"><div style="padding:18px 0 8px"><div class="small muted">DISTÂNCIA</div><b id="tpKm" style="font-size:34px;font-variant-numeric:tabular-nums">0,0</b><span class="small muted"> km</span></div></div></div>
+      <div class="sens" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+        ${[['tpSpd', 'Velocidade', 'km/h'], ['tpRpm', 'Rotação', 'rpm'], ['tpEct', 'Motor', '°C'], ['tpV', 'Bateria', 'V'], ['tpMix', 'Correção', '%'], ['tpMis', 'Falhas', '']].map(([id, n, u]) => `<div class="tile"><div class="n">${n}</div><div class="v" style="font-size:20px"><span id="${id}">—</span><small>${u}</small></div></div>`).join('')}</div>
+      <div class="card" style="margin-top:12px"><h2>Problemas no caminho <span class="tag" id="tpEvN">0</span></h2><div id="tpEvents"><p class="small muted">Nada até agora.</p></div></div>
+      <div id="tripLive"></div>
+      <div class="note small">Deixe a <b>tela ligada e o app aberto</b> (se o celular bloquear ou você trocar de app, o Chrome pausa a gravação). Não mexa no celular dirigindo: o app registra tudo sozinho.${T.vib ? ' O acelerômetro está medindo a trepidação: deixe o celular <b>firme no suporte</b>.' : ''}</div>
+      <button class="btn danger" id="bTripStop" style="min-height:56px;font-size:17px">■ Encerrar e gerar relatório</button>`;
+    $('#bTripStop').onclick = stopTrip;
+    renderTripLive();
+    return;
+  }
+  const trips = loadTrips(), view = trips.find(x => x.id === S.tripView);
+  if (view) { el.innerHTML = tripViewHTML(view); bindTripView(view); return; }
+  el.innerHTML = `<div class="card"><h2>Gravar um percurso</h2>
+      <p class="small">O app grava tudo enquanto você dirige e, no fim, mostra <b>o que deu problema no caminho</b>: falhas de ignição (em qual cilindro, em que rotação e velocidade), mistura rica ou pobre (na lenta, em velocidade constante ou acelerando), temperatura, alternador, marcha lenta irregular, códigos novos, consumo estimado e trepidação.</p>
+      <ol class="steps small"><li>Conecte o scanner (aba Diagnóstico) e prenda o celular no suporte.</li><li>Toque em <b>Começar</b> antes de sair. Deixe a tela ligada.</li><li>No fim, toque em <b>Encerrar</b>: o relatório sai na hora e fica salvo aqui.</li></ol>
+      <div class="check"><input type="checkbox" id="tripRefuel"><label for="tripRefuel">Abasteci desde o último percurso (o app compara com o anterior para ver se o combustível mudou alguma coisa)</label></div>
+      <button class="btn" id="bTripStart" ${!S.connected || S.busy ? 'disabled' : ''} style="min-height:56px;font-size:17px">▶ Começar a gravar</button>
+      ${!S.connected ? '<p class="small muted" style="margin-top:8px">Conecte o scanner primeiro.</p>' : ''}</div>
+    <div class="card"><h2>Percursos gravados</h2>
+      ${trips.length ? trips.map(tp => `<button class="btn secondary" style="text-align:left;display:flex;gap:10px;align-items:center" data-trip="${tp.id}">
+        <span class="tag ${tp.sum?.level || ''}" style="margin:0">${({ ok: 'ok', warn: 'atenção', bad: 'problema' })[tp.sum?.level] || '—'}</span>
+        <span style="flex:1">${esc(new Date(tp.t0).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}${tp.demo ? ' (demo)' : ''}<br><span class="small muted">${fmt(tp.sum?.km, 1)} km · ${durTxt(tp.sum?.dur || 0)} · ${tp.sum?.findings?.filter(f => f.lv !== 'ok').length || 0} alerta(s)</span></span></button>`).join('') : '<p class="small muted">Nenhum ainda.</p>'}</div>
+    <div class="card"><h2>O que não dá para medir</h2><ul class="tips small">
+      <li><b>Qualidade do combustível:</b> não existe sensor. O app compara o percurso depois de abastecer com o anterior: se a mistura ou as falhas pioram logo depois, suspeite do combustível.</li>
+      <li><b>Nível de água e qualidade do óleo:</b> ficam em módulos da BMW que o scanner genérico não lê. Confira o reservatório com o motor frio e o menu de serviço do painel.</li>
+      <li><b>Nível de combustível:</b> aparece só se a central informar.</li></ul></div>`;
+  $('#bTripStart')?.addEventListener('click', startTrip);
+  el.querySelectorAll('[data-trip]').forEach(b => b.onclick = () => { S.tripView = +b.dataset.trip; renderTrip(); window.scrollTo(0, 0); });
+}
+function renderTripLive(r) {
+  const T = S.trip; if (!T || !$('#tpTime')) return;
+  r = r || T.rows[T.rows.length - 1] || {};
+  $('#tpTime').textContent = durTxt((Date.now() - T.t0) / 1000);
+  $('#tpKm').textContent = fmt(T.km, 1);
+  const set = (id, v, d = 0) => { const e = document.getElementById(id); if (e) e.textContent = num(v) ? fmt(v, d) : '—'; };
+  set('tpSpd', r.spd); set('tpRpm', r.rpm); set('tpEct', r.ect); set('tpV', r.v, 1);
+  const tot = num(r.stft) && num(r.ltft) ? r.stft + r.ltft : null; const m = $('#tpMix'); if (m) m.textContent = num(tot) ? sgn(tot, 0) : '—';
+  const mis = Object.values(T.misTot).reduce((a, b) => a + b, 0); const mm = $('#tpMis'); if (mm) mm.textContent = T.misCyls.length ? mis : 'n/d';
+  const ev = T.events.filter(e => e.lv !== 'ok');
+  $('#tpEvN').textContent = ev.length; $('#tpEvN').className = 'tag ' + (ev.some(e => e.lv === 'bad') ? 'bad' : ev.length ? 'warn' : 'ok');
+  $('#tpEvents').innerHTML = T.events.length ? T.events.slice(-6).reverse().map(e => `<div class="verdict ${e.lv}" style="margin:6px 0;padding:8px 10px"><span class="small muted">${new Date(e.t).toLocaleTimeString('pt-BR')} · km ${fmt(e.km, 1)}</span><br>${esc(e.txt)}</div>`).join('') : '<p class="small muted">Nada até agora.</p>';
+}
+function tripViewHTML(tp) {
+  const s = tp.sum;
+  const tile = (n, v, u) => `<div class="tile"><div class="n">${n}</div><div class="v" style="font-size:20px">${v}<small>${u}</small></div></div>`;
+  return `<button class="btn secondary" id="bTripBack" style="margin:0 0 12px">← Percursos</button>
+    <div class="card"><h2>Percurso de ${esc(new Date(tp.t0).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))} ${tp.demo ? '<span class="tag warn" style="margin:0">demo</span>' : ''}</h2>
+      <div class="sens" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:4px">
+        ${tile('Distância', fmt(s.km, 1), 'km')}${tile('Tempo', durTxt(s.dur), '')}${tile('Vel. máx', fmt(s.vmax, 0), 'km/h')}
+        ${tile('Motor máx', fmt(s.ectMax, 0), '°C')}${tile('Bateria média', fmt(s.vAvg, 1), 'V')}${tile('Falhas', tp.misCyls?.length ? s.misSum : 'n/d', '')}
+        ${tile('Consumo km/L', num(s.kml) ? fmt(s.kml, 1) : '—', '')}${tile('Correção lenta', sgn(s.trIdle, 0), '%')}${tile('Rotação máx', fmt(s.rpmMax, 0), '')}</div></div>
+    <div class="card"><h2>O que deu problema no caminho</h2>
+      ${s.findings.length ? s.findings.map(f => `<div class="verdict ${f.lv}"><strong>${esc(f.t)}</strong>${esc(f.x || '')}</div>`).join('') : '<p class="small muted">Sem dados suficientes.</p>'}</div>
+    <div class="card"><h2>Gráfico do percurso</h2><canvas id="tripChart" style="height:190px"></canvas>
+      <div class="legend"><span style="--c:#2dd4ee">Velocidade</span><span style="--c:#7c5cff">Rotação</span><span style="--c:#f2b632">Correção total</span><span style="--c:#f0544f">Problema</span></div></div>
+    <div class="card"><h2>Linha do tempo</h2>
+      ${tp.events.length ? tp.events.map(e => `<div class="verdict ${e.lv}" style="margin:6px 0;padding:8px 10px"><span class="small muted">${new Date(e.t).toLocaleTimeString('pt-BR')} · km ${fmt(e.km, 1)}${e.ctx?.cond ? ' · ' + esc(COND_N[e.ctx.cond] || '') : ''}</span><br>${esc(e.txt)}</div>`).join('') : '<p class="small muted">Nenhum evento registrado.</p>'}
+      ${tp.codesEnd ? `<p class="small muted">Códigos no fim: armazenados ${esc(tp.codesEnd.stored.join(', ') || 'nenhum')} · pendentes ${esc(tp.codesEnd.pending.join(', ') || 'nenhum')}</p>` : ''}</div>
+    <div class="row"><button class="btn" id="bTripShare">Compartilhar relatório</button><button class="btn secondary" id="bTripCsv">Baixar dados (.csv)</button></div>
+    <button class="btn danger" id="bTripDel">Apagar este percurso</button>`;
+}
+function bindTripView(tp) {
+  $('#bTripBack').onclick = () => { S.tripView = null; renderTrip(); };
+  $('#bTripCsv').onclick = () => tripCSV(tp);
+  $('#bTripShare').onclick = async () => { const text = tripText(tp); if (navigator.share) { try { await navigator.share({ title: 'Percurso X1', text }); return; } catch (e) { if (e.name === 'AbortError') return; } } copyText(text, $('#bTripShare')); };
+  $('#bTripDel').onclick = () => { if (confirm('Apagar este percurso?')) { saveTrips(loadTrips().filter(x => x.id !== tp.id)); S.tripView = null; renderTrip(); } };
+  requestAnimationFrame(() => drawTripChart(tp));
+}
+function drawTripChart(tp) {
+  const cv = $('#tripChart'); if (!cv) return;
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const R = tp.rows; if (R.length < 2) return;
+  const t0 = R[0].t, t1 = R[R.length - 1].t, x = t => 6 + (w - 12) * (t - t0) / Math.max(1, t1 - t0);
+  g.strokeStyle = 'rgba(255,255,255,.05)'; for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(0, h * i / 4); g.lineTo(w, h * i / 4); g.stroke(); }
+  tp.events.filter(e => e.lv !== 'ok').forEach(e => { g.fillStyle = e.lv === 'bad' ? 'rgba(240,84,79,.35)' : 'rgba(242,182,50,.28)'; g.fillRect(x(e.t) - 2, 0, 4, h); });
+  const line = (k, color, lo, hi, fill) => {
+    const pts = R.filter(r => num(r[k])).map(r => [x(r.t), h - 8 - (h - 16) * (Math.min(hi, Math.max(lo, r[k])) - lo) / (hi - lo)]);
+    if (pts.length < 2) return;
+    if (fill) { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, fill); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.beginPath(); g.moveTo(pts[0][0], h); pts.forEach(p => g.lineTo(p[0], p[1])); g.lineTo(pts[pts.length - 1][0], h); g.fill(); }
+    g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = 'round'; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke();
+  };
+  line('spd', '#2dd4ee', 0, Math.max(60, ...R.map(r => r.spd || 0)), 'rgba(45,212,238,.18)');
+  line('rpm', '#7c5cff', 0, 6500);
+  const tot = R.map(r => ({ t: r.t, tot: num(r.stft) && num(r.ltft) ? r.stft + r.ltft : null }));
+  const pts = tot.filter(r => num(r.tot)); if (pts.length > 1) { g.strokeStyle = '#f2b632'; g.lineWidth = 1.6; g.beginPath(); pts.forEach((r, i) => { const y = h / 2 - (h / 2 - 8) * Math.max(-40, Math.min(40, r.tot)) / 40; i ? g.lineTo(x(r.t), y) : g.moveTo(x(r.t), y); }); g.stroke(); }
+}
 
 function renderDiag() {
   const el = $('#tab-diag'), sc = S.scan;
@@ -2572,6 +2918,7 @@ function showTab(tab) {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('main > section').forEach(s => s.hidden = s.id !== 'tab-' + tab);
   if (tab === 'report') renderReport();
+  if (tab === 'trip') renderTrip();
   if (tab === 'conn') renderConn();
   if (tab === 'live') { renderLive(); drawChart(); }
   window.scrollTo(0, 0);
