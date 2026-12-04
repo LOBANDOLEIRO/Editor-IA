@@ -249,15 +249,33 @@ function save() {
 /* =========================================================================
    Bluetooth LE (scanners ELM327 BLE: Vgate, vLinker, Veepeak, clones…)
    ========================================================================= */
+// UUID completo (o Bluefy, no iPhone, não aceita bem o número curto)
+const fullUuid = x => typeof x === 'number' ? '0000' + x.toString(16).padStart(4, '0') + '-0000-1000-8000-00805f9b34fb' : x;
 const BLE_SERVICES = [
   0xfff0, 0xffe0, 0x18f0, 0xffb0, 0xfee7,
   'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
   '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
-];
+].map(fullUuid);
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// Erro com a etapa em que aconteceu (o Bluefy às vezes devolve só um número, como "2")
+function bleErr(step, e) {
+  if (e?.name === 'NotFoundError') return e;
+  const raw = e?.message || String(e);
+  const err = new Error(`${step}: ${raw}${e?.name && e.name !== 'Error' ? ' (' + e.name + ')' : ''}` +
+    (IS_IOS ? '. No iPhone: feche o Car Scanner e outros apps de OBD, desligue e ligue o Bluetooth, tire e recoloque o scanner na tomada e tente de novo.' : ''));
+  err.name = e?.name || 'Error'; return err;
+}
 class BleTransport {
   constructor() { this.onData = () => {}; this.onDisconnect = () => {}; }
   async connect() {
-    const dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES });
+    let dev;
+    try { dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BLE_SERVICES }); }
+    catch (e) {
+      if (e?.name === 'NotFoundError') throw e;
+      log('BLE', 'Lista geral falhou (' + (e?.message || e) + '); tentando com filtro de serviço');
+      try { dev = await navigator.bluetooth.requestDevice({ filters: BLE_SERVICES.map(u => ({ services: [u] })), optionalServices: BLE_SERVICES }); }
+      catch (e2) { throw bleErr('Ao abrir a lista de aparelhos', e2); }
+    }
     this.device = dev;
     log('BLE', 'Dispositivo escolhido: ' + (dev.name || dev.id));
     dev.addEventListener('gattserverdisconnected', () => this.onDisconnect());
@@ -267,9 +285,14 @@ class BleTransport {
   async reconnect() { if (!this.device) throw new Error('Nenhum scanner escolhido'); await this.attach(); }
   async attach() {
     const dev = this.device;
-    const server = await dev.gatt.connect();
+    let server;
+    try { server = await dev.gatt.connect(); } catch (e) { throw bleErr('Ao conectar no scanner', e); }
     let services = [];
-    try { services = await server.getPrimaryServices(); } catch (e) { log('BLE', 'Lista de serviços falhou: ' + e.message); }
+    try { services = await server.getPrimaryServices(); } catch (e) { log('BLE', 'Lista de serviços falhou: ' + (e?.message || e)); }
+    if (!services.length) {
+      // Alguns navegadores (Bluefy) só devolvem o serviço pedido pelo nome
+      for (const u of BLE_SERVICES) { try { services.push(await server.getPrimaryService(u)); } catch {} }
+    }
     let best = null;
     for (const s of services) {
       let chars = [];
@@ -287,7 +310,7 @@ class BleTransport {
     this.rx = best.n; this.tx = best.w;
     const dec = new TextDecoder();
     this.rx.addEventListener('characteristicvaluechanged', e => this.onData(dec.decode(e.target.value)));
-    await this.rx.startNotifications();
+    try { await this.rx.startNotifications(); } catch (e) { throw bleErr('Ao ligar o recebimento de dados', e); }
   }
   async write(str) {
     const bytes = new TextEncoder().encode(str);
@@ -1028,7 +1051,8 @@ async function connect(demo) {
     const elm = new ELM(tr);
     tr.onDisconnect = () => onDisconnected();
     S.tr = tr; S.elm = elm; S.demo = demo;
-    S.info = await elm.init(m => setStatus(m, 'busy'));
+    try { S.info = await elm.init(m => setStatus(m, 'busy')); }
+    catch (e) { throw /^\d+$/.test(String(e?.message ?? e)) ? bleErr('Ao conversar com o scanner', e) : e; }
     setStatus('Lendo sensores suportados…', 'busy');
     S.supported = await elm.loadSupported();
     S.misfireMids = undefined;
@@ -1064,7 +1088,8 @@ async function autoReconnect(tries = 5) {
       try {
         await S.tr.reconnect();
         const elm = new ELM(S.tr); S.elm = elm;
-        S.info = await elm.init(m => setStatus(m, 'busy'));
+        try { S.info = await elm.init(m => setStatus(m, 'busy')); }
+    catch (e) { throw /^\d+$/.test(String(e?.message ?? e)) ? bleErr('Ao conversar com o scanner', e) : e; }
         S.supported = await elm.loadSupported();
         S.connected = true; setStatus('Conectado', 'on'); log('BLE', `Reconectado na tentativa ${i}`);
         return true;
@@ -2668,6 +2693,12 @@ function vibStart() {
     const m = Math.hypot(a.x, a.y, a.z); VIB.mean = VIB.mean == null ? m : VIB.mean * 0.97 + m * 0.03;
     VIB.buf.push(m - VIB.mean); if (VIB.buf.length > 800) VIB.buf.shift();
   };
+  // iPhone: o acelerômetro só funciona depois de pedir permissão (no toque do botão).
+  if (typeof DeviceMotionEvent.requestPermission === 'function') {
+    const h = VIB.handler;
+    DeviceMotionEvent.requestPermission().then(p => { if (p === 'granted' && VIB.handler === h) window.addEventListener('devicemotion', h); }).catch(() => {});
+    return true;
+  }
   window.addEventListener('devicemotion', VIB.handler); return true;
 }
 function vibRead() { if (VIB.buf.length < 5) return null; const r = Math.sqrt(avg(VIB.buf.map(x => x * x))); VIB.buf = []; return r; }
@@ -3156,6 +3187,7 @@ function renderDiag() {
         <li><b>Feche o Car Scanner no iPhone</b> (ou desligue o Bluetooth dele). O scanner só conversa com um aparelho por vez.</li>
         <li>Scanner encaixado na tomada OBD (embaixo do volante) e <b>ignição ligada</b> ou motor ligado.</li>
         <li>No Android: Bluetooth e Localização ligados. Se o Chrome pedir “Dispositivos próximos”, permita. <b>Não</b> precisa parear nas configurações.</li>
+        <li>No iPhone: use o app <b>Bluefy</b>, permita o Bluetooth para ele e <b>não</b> pareie o scanner nos Ajustes (se já pareou, toque em “Esquecer este dispositivo”).</li>
         <li>Toque em Conectar e escolha o scanner na lista (nomes comuns: OBDII, V-LINK, vLinker, IOS-Vlink, Vgate, Veepeak).</li>
       </ol>
       <button class="btn" id="bConnect" ${S.busy ? 'disabled' : ''}>${S.busy ? 'Conectando…' : 'Conectar'}</button>
