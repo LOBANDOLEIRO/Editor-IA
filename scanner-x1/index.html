@@ -723,7 +723,7 @@ const PID = {
   0x49: { n: 'Pedal do acelerador', u: '%', d: 0, f: d => d[0] * 100 / 255 },
   0x5C: { n: 'Temp. do óleo', u: '°C', d: 0, f: d => d[0] - 40 },
 };
-const LIVE_PIDS = [0x0C, 0x0D, 0x05, 0x5C, 0x42, 0x0F, 0x46, 0x04, 0x49, 0x11, 0x06, 0x07, 0x24, 0x34, 0x14, 0x15, 0x44, 0x10, 0x0E, 0x2F, 0x3C, 0x03];
+const LIVE_PIDS = [0x0C, 0x0D, 0x05, 0x5C, 0x42, 0x0F, 0x46, 0x04, 0x49, 0x11, 0x06, 0x07, 0x24, 0x34, 0x14, 0x15, 0x44, 0x10, 0x0E, 0x2F, 0x3C, 0x03, 0x1F];
 // Alertas do painel ao vivo: [nível, texto]
 function liveAlerts(r) {
   const A = [], rpm = r[0x0C], on = num(rpm) && rpm > 500;
@@ -1109,7 +1109,7 @@ async function clearCodes() {
 function stopLive() { S.live.on = false; }
 async function liveLoop() {
   if (!requireConn() || S.live.on) return;
-  S.live.on = true; renderLive(); wake(true);
+  S.live.on = true; S.live.warm = null; renderLive(); wake(true);
   const pids = livePids();
   while (S.live.on && S.connected) {
     const row = { t: Date.now() }; S.liveCur = row;
@@ -1198,7 +1198,45 @@ function setMix(id, v) {
   m.style.left = (50 + Math.max(-25, Math.min(25, v)) * 2) + '%'; m.style.borderColor = ZC[z];
   x.textContent = sgn(v, 1) + '%'; x.style.color = ZC[z];
 }
-const LV_MAIN = new Set([0x0C, 0x0D, 0x05, 0x5C, 0x42, 0x04, 0x06, 0x07]);
+const LV_MAIN = new Set([0x0C, 0x0D, 0x05, 0x5C, 0x42, 0x04, 0x06, 0x07, 0x0F, 0x46, 0x3C, 0x1F]);
+
+/* ---------- Temperaturas e aquecimento (termostato) ---------- */
+function warmState(ect, runtime) {
+  const W = S.live.warm || (S.live.warm = { max: -99 });
+  if (num(ect)) W.max = Math.max(W.max, ect);
+  const rt = num(runtime) ? runtime : null, min = rt != null ? rt / 60 : null;
+  if (!num(ect)) return { lv: '', t: 'Sem leitura de temperatura', x: '' };
+  if (ect >= 115) return { lv: 'bad', t: `Superaquecendo (${fmt(ect, 0)} °C)`, x: 'Pare assim que puder e desligue o motor. Não abra o reservatório quente.' };
+  if (ect >= 110) return { lv: 'warn', t: `Quente (${fmt(ect, 0)} °C)`, x: 'A BMW trabalha até ~110 °C de propósito, mas fique de olho: nível de água, bomba elétrica e ventoinha.' };
+  if (W.max >= 88 && ect < W.max - 12) return { lv: 'warn', t: `A temperatura caiu de ${fmt(W.max, 0)} para ${fmt(ect, 0)} °C`, x: 'Motor quente que esfria rodando costuma ser termostato elétrico preso aberto (defeito comum no N46).' };
+  if (ect >= 85) return { lv: 'ok', t: `Temperatura normal (${fmt(ect, 0)} °C)`, x: 'A BMW varia entre ~85 e 110 °C conforme o uso (termostato elétrico).' };
+  if (min != null && min > 15) return { lv: 'warn', t: `Demorando para esquentar (${fmt(ect, 0)} °C com ${fmt(min, 0)} min ligado)`, x: 'Depois de 15 min já deveria passar de 80–85 °C. Suspeite do termostato elétrico preso aberto.' };
+  return { lv: 'cold', t: ect < 70 ? `Motor frio (${fmt(ect, 0)} °C)` : `Aquecendo (${fmt(ect, 0)} °C)`, x: min != null ? `Ligado há ${fmt(min, 0)} min. Testes de mistura e sonda só valem acima de 80 °C.` : 'Testes de mistura e sonda só valem acima de 80 °C.' };
+}
+function tempCardHTML() {
+  const t = (id, n, p) => has(p) ? `<div class="tile"><div class="n">${n}</div><div class="v" id="${id}" style="font-size:20px">—</div></div>` : '';
+  return `<div class="card" id="tempCard" style="margin-top:12px"><h2>Temperaturas</h2>
+    <div style="display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap">
+      <div><div class="small muted">MOTOR (ÁGUA)</div><b id="tcEct" style="font-size:44px;line-height:1;font-variant-numeric:tabular-nums">—</b><span class="muted"> °C</span></div>
+      <div style="flex:1;min-width:150px"><div class="mbar" style="background:linear-gradient(90deg,rgba(45,212,238,.3),rgba(45,212,238,.15) 40%,rgba(47,191,113,.25) 50%,rgba(47,191,113,.25) 78%,rgba(242,182,50,.25) 85%,rgba(240,84,79,.35))"><i id="tcBar"></i></div>
+        <div class="mixscale" style="padding:4px 0 0;margin:0"><span>40</span><span>85</span><span>110</span><span>130</span></div></div></div>
+    <div class="verdict" id="tcState" style="margin-top:10px"><strong>—</strong></div>
+    <div class="sens" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:4px">${t('tcIat', 'Ar admitido', 0x0F)}${t('tcAmb', 'Ambiente', 0x46)}${t('tcCat', 'Catalisador (estim.)', 0x3C)}${t('tcOil', 'Óleo', 0x5C)}${t('tcRun', 'Ligado há', 0x1F)}</div>
+    <svg class="spark" viewBox="0 0 100 26" preserveAspectRatio="none" id="tcSpark" style="display:block;width:100%;height:40px;margin-top:8px"></svg>
+    <p class="small muted" style="margin:4px 0 0">Ar admitido bem acima do ambiente com o carro parado é normal (calor do cofre). A do catalisador é calculada pela central, mesmo sem catalisador no carro.</p></div>`;
+}
+function tempUpdate() {
+  const r = S.liveCur || S.lastLive; if (!r || !$('#tcEct')) return;
+  const ect = r[0x05];
+  $('#tcEct').textContent = num(ect) ? fmt(ect, 0) : '—';
+  if (num(ect)) { const b = $('#tcBar'); b.style.left = Math.max(0, Math.min(100, (ect - 40) / 90 * 100)) + '%'; }
+  const st = warmState(ect, r[0x1F]), el = $('#tcState');
+  el.className = 'verdict ' + (st.lv === 'cold' ? '' : st.lv); el.innerHTML = `<strong>${esc(st.t)}</strong>${esc(st.x)}`;
+  const set = (id, v, u) => { const e = document.getElementById(id); if (e) e.innerHTML = num(v) ? `${fmt(v, 0)}<small>${u}</small>` : '—'; };
+  set('tcIat', r[0x0F], '°C'); set('tcAmb', r[0x46], '°C'); set('tcCat', r[0x3C], '°C'); set('tcOil', r[0x5C], '°C');
+  const rt = r[0x1F], e2 = document.getElementById('tcRun'); if (e2) e2.innerHTML = num(rt) ? `${fmt(rt / 60, 0)}<small>min</small>` : '—';
+  const sp = $('#tcSpark'); if (sp) sp.innerHTML = sparkSVG(0x05);
+}
 function sensZone(p, v) {
   if (!num(v)) return '';
   if (p === 0x10) return S.lastLive?.[0x0C] < 1000 ? (v > 5 || v < 1.8 ? 'warn' : 'ok') : '';
@@ -1224,7 +1262,7 @@ function liveSet(p, v) {
   const el = document.getElementById('lv' + p);
   if (el) { el.innerHTML = `${esc(pidText(p, v))}${num(v) && PID[p].u && !PID[p].txt ? `<small>${esc(PID[p].u)}</small>` : ''}`; const d = document.getElementById('lvd' + p); if (d) d.className = sensZone(p, v); }
 }
-function liveSparks() { for (const p of livePids()) { const s = document.getElementById('lvs' + p); if (s) s.innerHTML = sparkSVG(p); } }
+function liveSparks() { for (const p of livePids()) { const s = document.getElementById('lvs' + p); if (s) s.innerHTML = sparkSVG(p); } tempUpdate(); }
 function exportCSV() {
   const rows = S.live.rows; if (!rows.length) { alert('Nada gravado ainda. Toque em “Gravar” enquanto a leitura ao vivo roda.'); return; }
   const pids = livePids();
@@ -2051,6 +2089,106 @@ function bmwHTML(r) {
     <p class="small muted">“Recusou” também prova que o scanner conversa com o módulo: ele entendeu o pedido e respondeu. A troca completa de mensagens fica no registro abaixo.</p>`;
 }
 
+/* ---------- Check-up geral: nota por sistema em ~1 minuto ---------- */
+const CK_SYS = [['codes', 'Códigos'], ['elec', 'Elétrica'], ['cool', 'Arrefecimento'], ['mix', 'Mistura'], ['ign', 'Ignição'], ['o2', 'Sondas e emissões']];
+async function testCheckup() {
+  if (!requireConn()) return;
+  stopLive(); runnerOpen('Check-up geral');
+  try {
+    rBody(`<p>Em cerca de 1 minuto o app confere os sistemas que o scanner consegue ler e dá uma nota para cada um: <b>códigos, elétrica, arrefecimento, mistura, ignição e sondas</b>.</p>
+      <ol class="steps"><li>Motor <b>ligado</b>, de preferência quente. Parado, câmbio em P, A/C desligado.</li><li>Não encoste no acelerador durante a medição.</li></ol>
+      <p class="muted small">ABS, direção, câmbio, Valvetronic e airbag ficam em módulos da BMW que este scanner não lê.</p>
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    await ensureEngine();
+    const res = { when: new Date().toISOString(), demo: S.demo };
+    rBody('<p class="muted">Lendo códigos e autotestes…</p>');
+    res.stored = await readCodes(3).catch(() => []); res.pending = await readCodes(7).catch(() => []);
+    const sr = await S.elm.req('0101');
+    res.status = sr.frames.filter(f => f[0] === 0x41 && f[1] === 0x01 && f.length >= 6).map(f => decodeStatus(f.slice(2))).sort((a, b) => b.mons.length - a.mons.length)[0] || null;
+    if (S.misfireMids === undefined) S.misfireMids = await misfireSupport().catch(() => []);
+    const cyls = (S.misfireMids || []).filter(m => m >= 0xA2 && m <= 0xA5).map(m => m - 0xA1);
+    const mis0 = {}, ewma = {};
+    for (const c of cyls) { const m = await readMisfire(0xA1 + c).catch(() => null); mis0[c] = m?.cur; ewma[c] = m?.ewma; }
+    const o2 = frontO2(), pids = [0x0C, 0x05, 0x42, 0x06, 0x07, 0x03, o2, 0x15, 0x44, 0x1F, 0x0F].filter(p => p && has(p));
+    const secs = T(45), rows = [], t0 = Date.now();
+    rBody(`<h3 style="margin-top:0">Medindo com o motor em marcha lenta</h3><p>Não encoste no acelerador.</p>
+      <div class="tiles">${tl('Rotação', 'ckR')}${tl('Motor', 'ckE')}${tl('Bateria', 'ckV')}${tl('Sonda dianteira', 'ckO')}</div>
+      <div class="bar"><i id="ckB"></i></div><p class="muted small" id="ckT"></p>`);
+    while ((Date.now() - t0) / 1000 < secs) {
+      checkCancel();
+      const r = { t: Date.now() };
+      for (const p of pids) { checkCancel(); r[p] = await readPid(p).catch(() => null); }
+      rows.push(r);
+      setV('ckR', 0x0C, r[0x0C]); setV('ckE', 0x05, r[0x05]); setV('ckV', 0x42, r[0x42]); if (o2) setV('ckO', o2, r[o2]);
+      const el = (Date.now() - t0) / 1000; $('#ckB').style.width = Math.min(100, 100 * el / secs) + '%'; $('#ckT').textContent = 'Faltam ' + Math.max(0, Math.ceil(secs - el)) + ' s';
+    }
+    res.mis = {};
+    for (const c of cyls) { const m = await readMisfire(0xA1 + c).catch(() => null); if (m && num(m.cur) && num(mis0[c])) res.mis[c] = Math.max(0, m.cur - mis0[c]); if (m && num(m.ewma)) ewma[c] = m.ewma; }
+    res.ewma = ewma; res.cyls = cyls; res.o2pid = o2;
+    res.sys = analyzeCheckup(rows, res);
+    S.tests.checkup = res; save();
+    rBody(checkupHTML(res) + '<button class="btn" id="bDone">Fechar</button>');
+    $('#rClose').textContent = 'Fechar';
+    await waitBtn('bDone').catch(() => {});
+    runnerClose(); render();
+  } catch (e) { runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+}
+function analyzeCheckup(rows, res) {
+  const col = p => rows.map(r => r[p]).filter(num), A = p => avg(col(p));
+  const out = {}, put = (k, lv, t, x) => { out[k] = { lv, t, x }; };
+  // Códigos
+  const all = [...new Set([...(res.stored || []), ...(res.pending || [])])];
+  if (!all.length) put('codes', 'ok', 'Nenhum código no motor', '');
+  else {
+    const cas = cascade(all, { voltRun: A(0x42) });
+    put('codes', res.stored?.length ? 'bad' : 'warn', `${all.length} código(s): ${all.join(', ')}`, cas.length ? 'Resolver primeiro: ' + cas[0].title + '.' : 'Veja a explicação de cada um na aba Diagnóstico.');
+  }
+  // Elétrica
+  const v = A(0x42);
+  if (!num(v)) put('elec', '', 'Sem leitura de tensão', '');
+  else if (v > 15.2) put('elec', 'bad', `Tensão alta (${fmt(v, 1)} V)`, 'Regulador do alternador pode danificar módulos.');
+  else if (v >= 13.4) put('elec', 'ok', `Carregando (${fmt(v, 1)} V)`, 'Normal com o motor ligado: 13,4 a 14,8 V (a BMW varia de propósito).');
+  else if (v >= 12.8) put('elec', 'warn', `Carga baixa (${fmt(v, 1)} V)`, 'Pode ser a carga inteligente da BMW. Confira de manhã, parado: 12,5 V ou mais é bom. Bateria nova precisa ser registrada.');
+  else put('elec', 'bad', `Não está carregando (${fmt(v, 1)} V)`, 'Teste bateria e alternador, e confira o contato do sensor IBS no polo negativo.');
+  // Arrefecimento
+  const ect = col(0x05).slice(-1)[0], rt = col(0x1F).slice(-1)[0];
+  S.live.warm = null; const ws = warmState(ect, rt);
+  put('cool', ws.lv === 'cold' ? 'warn' : ws.lv, ws.t, ws.lv === 'cold' ? 'Ainda frio: refaça o check-up com o motor quente para valer a nota de mistura e sonda.' : ws.x);
+  // Mistura
+  const fs = col(0x03), open = fs.length ? fs.filter(x => x === 8 || x === 16).length / fs.length : 0;
+  const tot = rows.map(r => num(r[0x06]) && num(r[0x07]) ? r[0x06] + r[0x07] : null).filter(num), trim = avg(tot);
+  const lam = res.o2pid && PID[res.o2pid].u === 'λ' ? A(res.o2pid) : NaN;
+  if (open >= 0.5) put('mix', 'bad', 'Central em modo de emergência da mistura', `Ela desistiu de usar a sonda${num(lam) ? ` e a mistura está em λ ${fmt(lam, 3)}` : ''}. Costuma ser sobra (ou falta) de combustível maior do que ela consegue corrigir. Rode o plano “mistura e sondas”.`);
+  else if (num(lam) && (lam < 0.95 || lam > 1.05)) put('mix', 'bad', `Mistura ${lam < 1 ? 'rica' : 'pobre'} (λ ${fmt(lam, 3)})`, `Correção total ${sgn(trim)}%. Rode o plano “mistura e sondas”.`);
+  else if (num(trim) && Math.abs(trim) > 10) put('mix', 'warn', `Correção de ${sgn(trim)}%`, trim < 0 ? 'A central está tirando combustível (rica). Suspeitos: purga do cânister, bico, gasolina no óleo.' : 'A central está colocando combustível (pobre). Suspeito nº 1: entrada falsa de ar.');
+  else if (num(trim)) put('mix', 'ok', `Mistura normal (correção ${sgn(trim)}%)`, '');
+  else put('mix', '', 'Sem leitura de correção', '');
+  // Ignição
+  const misSum = Object.values(res.mis || {}).reduce((a, b) => a + b, 0);
+  const ew = Object.entries(res.ewma || {}).filter(([, x]) => num(x) && x > 0).sort((a, b) => b[1] - a[1]);
+  const rpmSd = sd(col(0x0C));
+  if (misSum >= 3) put('ign', 'bad', `${misSum} falha(s) durante o check-up`, `Por cilindro: ${Object.entries(res.mis).filter(([, n]) => n).map(([c, n]) => `cil. ${c} = ${n}`).join(', ')}. Vela, bobina, óleo no poço da vela ou bico desse cilindro.`);
+  else if (ew.length && ew[0][1] >= 5) put('ign', 'warn', `Histórico de falhas no cilindro ${ew[0][0]} (média ${ew[0][1]})`, 'A central registrou falhas recentes nesse cilindro, mesmo sem falhar agora. Grave um percurso para ver em que condição acontece.');
+  else if (rpmSd > 35) put('ign', 'warn', `Marcha lenta irregular (±${fmt(rpmSd, 0)} rpm)`, 'Sem falha contada agora; pode ser ar falso, Valvetronic ou falha leve.');
+  else if (res.cyls?.length) put('ign', 'ok', 'Sem falhas de ignição', `Marcha lenta estável (±${fmt(rpmSd, 0)} rpm).`);
+  else put('ign', rpmSd > 35 ? 'warn' : 'ok', 'Carro não informa falhas por cilindro', `Marcha lenta ±${fmt(rpmSd, 0)} rpm.`);
+  // Sondas e emissões
+  const rear = col(0x15), inc = (res.status?.mons || []).filter(m => !m.ok).map(m => m.n);
+  if (rear.length >= 5 && sd(rear) < 0.02 && Math.abs(avg(rear) - 0.45) < 0.03) put('o2', 'warn', 'Sonda traseira sem sinal (0,45 V parada)', 'Desligada, sem aquecimento ou carro sem catalisador. Gera P0040/P0141, mas não muda a mistura.');
+  else if (inc.length) put('o2', 'warn', `Autotestes incompletos: ${inc.join(', ')}`, 'Normal depois de apagar códigos ou desligar a bateria: a central precisa de alguns trajetos.');
+  else put('o2', 'ok', 'Sondas e autotestes ok', '');
+  return out;
+}
+function checkupHTML(r) {
+  const lvN = { ok: 'ok', warn: 'atenção', bad: 'problema', '': '—' };
+  const sys = r.sys || {};
+  const bad = Object.values(sys).filter(s => s.lv === 'bad').length, warn = Object.values(sys).filter(s => s.lv === 'warn').length;
+  return `<div class="verdict ${bad ? 'bad' : warn ? 'warn' : 'ok'}"><strong>${bad ? `${bad} sistema(s) com problema` : warn ? `${warn} sistema(s) pedindo atenção` : 'Tudo o que o scanner lê está normal'}</strong>${esc(when(r.when))}${r.demo ? ' · demonstração' : ''}</div>
+    <div class="sens" style="grid-template-columns:repeat(2,minmax(0,1fr))">${CK_SYS.map(([k, n]) => { const s = sys[k] || { lv: '', t: '—' }; return `<div class="tile" style="border-left:4px solid ${({ ok: 'var(--ok)', warn: 'var(--warn)', bad: 'var(--bad)' })[s.lv] || 'var(--border)'}"><div class="n" style="justify-content:space-between">${n}<span class="tag ${s.lv}" style="margin:0">${lvN[s.lv] || '—'}</span></div><div class="small" style="margin-top:4px"><b>${esc(s.t)}</b>${s.x ? `<br><span class="muted">${esc(s.x)}</span>` : ''}</div></div>`; }).join('')}</div>
+    <p class="small muted">ABS/DSC, direção, câmbio, Valvetronic, airbag e manutenção (CBS) não entram: ficam em módulos da BMW que este scanner não lê.</p>`;
+}
+
 /* ---------- Plano guiado: mistura e sondas ---------- */
 const MIX_CODES = /^P004[01]$|^P003\d$|^P01[3-6]\d$|^P017[0-5]$|^P21[7-9]\d$|^P227\d$|^P04[45]\d$/;
 function mixRelevant() {
@@ -2580,6 +2718,12 @@ function buildReport() {
       L.push('');
     }
   }
+  if (t.checkup?.sys) {
+    const r = t.checkup;
+    L.push(`== CHECK-UP GERAL (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
+    CK_SYS.forEach(([k, n]) => { const s = r.sys[k]; if (s) L.push(`  [${({ ok: 'ok', warn: 'atenção', bad: 'PROBLEMA' })[s.lv] || '—'}] ${n}: ${s.t}${s.x ? ' – ' + s.x : ''}`); });
+    L.push('');
+  }
   if (t.bmw) {
     const r = t.bmw;
     L.push(`== COMPATIBILIDADE BMW (${when(r.when)}${r.demo ? ', DEMO' : ''}) – só leitura, pedido 1A 80`);
@@ -2796,6 +2940,9 @@ function renderDiag() {
       ${nextSteps(all)}
       ${S.connected ? `<div class="row"><button class="btn secondary" id="bRescan" ${S.busy ? 'disabled' : ''}>Ler de novo</button><button class="btn danger" id="bClear" ${S.busy ? 'disabled' : ''}>Apagar códigos</button></div>` : ''}
     </div>`;
+    h += `<div class="card"><h2>Check-up geral</h2><p class="small muted">Um toque, ~1 minuto com o motor ligado: nota para códigos, elétrica, arrefecimento, mistura, ignição e sondas.</p>
+      ${S.tests.checkup ? checkupHTML(S.tests.checkup) : ''}
+      <button class="btn ${S.tests.checkup ? 'secondary' : ''}" id="bCheckup" ${!S.connected || S.busy ? 'disabled' : ''}>${S.tests.checkup ? 'Refazer check-up' : 'Fazer check-up'}</button></div>`;
     const cas = cascade(all, scanCtx());
     if (cas.length) h += `<div class="card"><h2>Análise: o que resolver primeiro</h2>
       <p class="small muted">Um defeito costuma gerar outros códigos (efeito cascata). Aqui o app junta os códigos e a tensão da bateria e aponta a causa mais provável.</p>
@@ -2825,7 +2972,20 @@ function renderDiag() {
     if (sc.status?.mons?.length) h += `<div class="card"><h2>Autotestes da central</h2><table class="kv">${sc.status.mons.map(m => `<tr><td>${esc(m.n)}</td><td><span class="tag ${m.ok ? 'ok' : 'warn'}">${m.ok ? 'concluído' : 'incompleto'}</span></td></tr>`).join('')}</table>
       <p class="muted small" style="margin-top:8px">“Incompleto” é normal logo depois de apagar códigos ou desligar a bateria. A central precisa de alguns trajetos para refazer os testes.</p></div>`;
   } else if (S.connected && S.busy) h += '<div class="card"><p class="muted">Lendo o carro…</p></div>';
+  h += `<div class="card"><h2>Módulos BMW (precisam de cabo próprio)</h2>
+    <p class="small muted">O OBD genérico só mostra o motor. Estes módulos falam o protocolo da BMW, que o seu scanner não consegue (teste de compatibilidade: nenhum módulo respondeu).</p>
+    <table class="kv">
+      <tr><td><b>ABS / DSC</b> (luz DSC, ABS, freio)</td><td class="small">códigos e sensores de roda</td></tr>
+      <tr><td><b>Direção (EPS)</b></td><td class="small">códigos, ângulo do volante</td></tr>
+      <tr><td><b>Câmbio (EGS)</b></td><td class="small">códigos, temp. do óleo, adaptações</td></tr>
+      <tr><td><b>Valvetronic</b> (na DME)</td><td class="small">posição do eixo excêntrico, adaptação</td></tr>
+      <tr><td><b>Airbag, conforto, CBS</b></td><td class="small">códigos, prazos de manutenção</td></tr></table>
+    <details><summary class="small">Como ler esses módulos</summary><ul class="tips small">
+      <li><b>Cabo K+DCAN USB (chip FTDI)</b> + <b>Deep OBD</b> no celular (grátis, com adaptador OTG): lê todos os módulos, códigos e valores ao vivo, e faz registro de bateria e reset de adaptações.</li>
+      <li>Ou oficina com <b>ISTA</b>.</li>
+      <li><b>Luz do DSC acesa depois de desligar a bateria:</b> com o motor ligado, gire o volante todo para os dois lados e rode uns minutos em linha reta: muitas vezes apaga sozinha (recalibra o sensor de ângulo). Água em conectores e tensão baixa também acendem essa luz.</li></ul></details></div>`;
   el.innerHTML = h;
+  $('#bCheckup')?.addEventListener('click', testCheckup);
   $('#bConnect')?.addEventListener('click', () => connect(false));
   $('#bDemo')?.addEventListener('click', () => connect(true));
   $('#bRescan')?.addEventListener('click', fullScan);
@@ -2859,6 +3019,7 @@ function renderLive() {
     ${has(0x03) ? `<div class="lv-chips"><span class="chip" id="chipLoop"><i></i>Mistura: —</span></div>` : ''}
     <div class="gauges">${gaugeHTML('rpm')}${gaugeHTML('spd')}</div>
     <div class="rings">${gaugeHTML('ect')}${gaugeHTML('oil')}${gaugeHTML('bat')}${gaugeHTML('load')}</div>
+    ${has(0x05) ? tempCardHTML() : ''}
     <div id="lvAlert" style="margin-top:12px">${S.lastLive ? liveAlerts(S.lastLive).map(([lv, t]) => `<div class="verdict ${lv}" style="margin:0 0 8px">${esc(t)}</div>`).join('') : ''}</div>
     ${hasMix ? `<div class="card mix"><h2>Correção de combustível</h2>
       ${[['s', 'Curta (STFT)'], ['l', 'Longa (LTFT)'], ['t', 'Total']].map(([id, n]) => `<div class="mixrow"><span class="k">${n}</span><div class="mbar"><i id="mx_${id}"></i></div><span class="x" id="mxv_${id}">—</span></div>`).join('')}
@@ -2883,7 +3044,7 @@ function renderLive() {
   $('#bLive').onclick = () => { if (S.live.on) stopLive(); else liveLoop(); };
   $('#bRec').onclick = () => { S.live.rec = !S.live.rec; if (S.live.rec) S.live.rows = []; renderLiveButtons(); };
   $('#bCsv').onclick = exportCSV;
-  if (S.lastLive) { S.liveCur = S.lastLive; for (const p of pids) liveSet(p, S.lastLive[p]); }
+  if (S.lastLive) { S.liveCur = S.lastLive; for (const p of pids) liveSet(p, S.lastLive[p]); tempUpdate(); }
   drawChart();
 }
 function renderLiveButtons() {
