@@ -353,6 +353,15 @@ class DemoTransport {
   pid(p) {
     const idle = this.rpm < 1300, n = a => (Math.random() * 2 - 1) * a, w = v => [v >> 8 & 255, v & 255];
     const accel = this.targetRpm > this.rpm + 150, cut = this.rpm > this.targetRpm + 150; // acelerando / corte de combustível
+    // Simulação: motor desligado (central não responde), bico solto (o do cil. 1 "pinga") e partida a quente
+    if (this.engineOff && p !== 0x00 && p !== 0x20 && p !== 0x40) return null;
+    const leaky = [1], hot = this.startT && Date.now() - this.startT < (FAST ? 2500 : 6000);
+    if (this.injOff && (p === 0x24 || p === 0x0C)) {
+      const lk = leaky.includes(this.injOff);
+      if (p === 0x24) return [...w(Math.round(((lk ? .97 : 1.28) + n(.02)) * 32768)), ...w(13107)];
+      return w(Math.round((this.rpm - (lk ? 40 : 130) + n(25)) * 4));
+    }
+    if (hot && p === 0x24) return [...w(Math.round((.72 + n(.02)) * 32768)), ...w(13107)];
     switch (p) {
       case 0x00: case 0x20: case 0x40: return this.bitmap(p);
       case 0x01: return this.stored.length ? [0x80 | this.stored.length, 0x07, 0x61, 0x00] : [0x00, 0x07, 0x61, this.cleared ? 0x61 : 0x00];
@@ -2089,6 +2098,208 @@ function bmwHTML(r) {
     <p class="small muted">“Recusou” também prova que o scanner conversa com o módulo: ele entendeu o pedido e respondeu. A troca completa de mensagens fica no registro abaixo.</p>`;
 }
 
+/* =========================================================================
+   Injeção e ignição
+   ========================================================================= */
+// "Pobreza" da mistura: sonda de banda larga (λ) direto; sonda de tensão invertida (V alta = rica)
+const leanOf = (p, v) => !num(v) ? NaN : PID[p].u === 'λ' ? v : 1.45 - v;
+async function sampleFor(pids, secs, onRow) {
+  const rows = [], t0 = Date.now();
+  while ((Date.now() - t0) / 1000 < secs) {
+    checkCancel();
+    const r = { t: Date.now() };
+    for (const p of pids) { checkCancel(); r[p] = await readPid(p).catch(() => null); }
+    rows.push(r); if (onRow) onRow(r, (Date.now() - t0) / 1000);
+  }
+  return rows;
+}
+async function readMisAll(cyls) { const o = {}; for (const c of cyls) { const m = await readMisfire(0xA1 + c).catch(() => null); if (m && num(m.cur)) o[c] = m.cur; } return o; }
+async function misCyls() { if (S.misfireMids === undefined) S.misfireMids = await misfireSupport().catch(() => []); return (S.misfireMids || []).filter(m => m >= 0xA2 && m <= 0xA5).map(m => m - 0xA1); }
+
+/* ---------- Teste dos bicos pela sonda: desliga um bico por vez ---------- */
+async function testInjectors() {
+  if (!requireConn()) return;
+  const o2 = frontO2();
+  if (!o2) { showErr('O carro não informa a sonda dianteira; este teste precisa dela.'); return; }
+  stopLive(); runnerOpen('Teste dos bicos');
+  const tr = S.demo ? S.tr : null;
+  try {
+    rBody(`<p>Você solta o conector de <b>um bico por vez</b> e o app mede quanto a mistura <b>empobrece</b> (sonda dianteira) e quanto a <b>rotação cai</b>.</p>
+      <ul class="tips small"><li><b>Bico bom:</b> sem ele o cilindro só puxa ar, a mistura empobrece bem e a rotação cai.</li>
+      <li><b>Bico que pinga:</b> continua soltando gasolina mesmo desligado, e a mistura quase não muda.</li>
+      <li><b>Bico entupido ou fraco:</b> já entregava pouco, então desligá-lo também muda pouco. O app separa os casos pela mistura geral (rica = pinga; pobre = entupido).</li></ul>
+      <ol class="steps"><li>Motor <b>quente</b> em marcha lenta, P ou ponto morto, freio de mão, A/C desligado.</li>
+      <li>No N46 os conectores dos bicos ficam <b>embaixo do coletor de admissão</b>. Só faça se alcançar com segurança, longe da correia e do ventilador.</li>
+      <li>Cada bico fica solto só uns ${T(8)} segundos. O motor vai tremer: é normal.</li></ol>
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    await ensureEngine(); await warmWait(75);
+    const pids = [o2, 0x0C];
+    const shot = (h) => rBody(`${h}<div class="tiles">${tl('Sonda dianteira', 'ijO')}${tl('Rotação', 'ijR')}</div><div class="bar"><i id="ijB"></i></div>`);
+    const show = secs => (r, el) => { setV('ijO', o2, r[o2]); setV('ijR', 0x0C, r[0x0C]); const b = $('#ijB'); if (b) b.style.width = Math.min(100, 100 * el / secs) + '%'; };
+    shot('<h3 style="margin-top:0">Medindo com todos os bicos ligados</h3><p>Não mexa em nada.</p>');
+    const base = await sampleFor(pids, T(12), show(T(12)));
+    const bL = avg(base.map(r => leanOf(o2, r[o2]))), bR = avg(base.map(r => r[0x0C]));
+    const rows = [];
+    for (let c = 1; c <= 4; c++) {
+      rBody(`<h3 style="margin-top:0">Bico do cilindro ${c}</h3><p>Solte o <b>conector do bico do cilindro ${c}</b> (o 1 é o da frente, lado da correia) e toque em “Soltei”.</p>
+        <button class="btn" id="bUn">Soltei o bico ${c}</button><button class="btn secondary" id="bSkip">Pular este cilindro</button>`);
+      const ch = await Promise.race([waitBtn('bUn').then(() => 'un'), new Promise(r => { $('#bSkip').onclick = () => r('skip'); })]);
+      if (ch === 'skip') { rows.push({ c, skipped: true }); continue; }
+      if (tr) tr.injOff = c;
+      shot(`<h3 style="margin-top:0">Bico ${c} solto</h3><p>Medindo… <b>não reconecte ainda.</b></p>`);
+      await sleep(FAST ? 300 : 1500);
+      const m = await sampleFor(pids, T(8), show(T(8)));
+      if (tr) tr.injOff = null;
+      rBody(`<h3 style="margin-top:0">Reconecte o bico ${c}</h3><p>Encaixe o conector até ouvir o clique da trava.</p><button class="btn ok" id="bRe">Reconectei o bico ${c}</button>`);
+      await waitBtn('bRe');
+      shot('<p>Esperando a marcha lenta voltar ao normal…</p>');
+      await sampleFor(pids, T(8), show(T(8)));
+      rows.push({ c, lean: avg(m.map(r => leanOf(o2, r[o2]))) - bL, drop: bR - avg(m.map(r => r[0x0C])) });
+    }
+    const res = { when: new Date().toISOString(), demo: S.demo, o2, baseLambda: PID[o2].u === 'λ' ? avg(base.map(r => r[o2])) : null, baseRpm: bR, rows };
+    res.verdict = injVerdict(res);
+    S.tests.inj = res; save();
+    rBody(injHTML(res) + '<button class="btn" id="bDone">Fechar</button>');
+    $('#rClose').textContent = 'Fechar';
+    await waitBtn('bDone').catch(() => {});
+    runnerClose(); render();
+  } catch (e) { if (tr) tr.injOff = null; runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+}
+function injVerdict(r) {
+  const done = r.rows.filter(x => !x.skipped && num(x.lean));
+  if (done.length < 3) return { level: 'warn', sus: [], title: 'Poucos bicos medidos', text: 'Meça pelo menos 3 bicos para dar para comparar.' };
+  const med = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+  const mL = med(done.map(x => x.lean)), mD = med(done.map(x => x.drop));
+  if (mL < 0.05) return { level: 'warn', sus: [], title: 'A mistura quase não mudou com nenhum bico solto', text: 'Pode ser que a central esteja corrigindo rápido, ou a sonda esteja lenta. Repita com o motor bem quente.' };
+  const sus = done.filter(x => x.lean < 0.45 * mL).map(x => x.c);
+  const lam = r.baseLambda, rich = num(lam) ? lam < 0.96 : null, lean = num(lam) ? lam > 1.04 : null;
+  if (!sus.length) return { level: 'ok', sus, title: 'Os bicos responderam parecido', text: `Desligar cada um empobreceu a mistura de forma parecida (mediana ${fmt(mL, 2)}). Nenhum bico se destaca.${rich ? ' Se a mistura continua rica, sobram válvula de purga, gasolina no óleo e pressão de combustível alta.' : ''}` };
+  const pl = sus.length > 1, nm = `${pl ? 'Bicos dos cilindros' : 'Bico do cilindro'} ${sus.join(' e ')}`;
+  if (rich) return { level: 'bad', sus, title: `${nm}: ${pl ? 'suspeitos' : 'suspeito'} de pingar`, text: `Soltando ${pl ? 'esses bicos' : 'esse bico'}, a mistura quase não empobreceu, e a mistura geral está rica (λ ${fmt(lam, 3)}). É o padrão de bico que continua soltando gasolina mesmo desligado. Confirme no teste do papelão ou troque ${pl ? 'esses bicos' : 'esse bico'} (com anéis novos).` };
+  if (lean) return { level: 'bad', sus, title: `${nm}: ${pl ? 'suspeitos' : 'suspeito'} de entupido ou fraco`, text: `Soltando ${pl ? 'esses bicos' : 'esse bico'}, a mistura quase não mudou, e a mistura geral está pobre (λ ${fmt(lam, 3)}): ${pl ? 'eles já entregavam' : 'ele já entregava'} pouco combustível. Limpeza em bancada ou troca.` };
+  return { level: 'warn', sus, title: `${nm} ${pl ? 'se comportam' : 'se comporta'} diferente`, text: 'Mudou bem menos que os outros. Pode ser bico pingando ou entupido; o teste do papelão e a partida a quente ajudam a separar.' };
+}
+function injHTML(r) {
+  const v = r.verdict;
+  return `<div class="verdict ${v.level}"><strong>${esc(v.title)}</strong>${esc(v.text)}</div>
+    <table class="kv"><tr><td>Mistura com todos ligados</td><td>${num(r.baseLambda) ? 'λ ' + fmt(r.baseLambda, 3) : '—'} · ${fmt(r.baseRpm, 0)} rpm</td></tr>
+    ${r.rows.map(x => x.skipped ? `<tr><td>Bico ${x.c}</td><td class="muted">pulado</td></tr>` : `<tr><td>Bico ${x.c} solto</td><td>empobreceu ${sgn(x.lean, 2)} · rotação caiu ${fmt(x.drop, 0)} rpm <span class="tag ${v.sus.includes(x.c) ? (v.level === 'bad' ? 'bad' : 'warn') : 'ok'}">${v.sus.includes(x.c) ? 'suspeito' : 'normal'}</span></td></tr>`).join('')}</table>
+    <p class="muted small">Quanto mais a mistura empobrece com o bico solto, mais combustível aquele bico estava entregando de forma controlada.</p>`;
+}
+
+/* ---------- Partida a quente: gasolina acumulada no cilindro ---------- */
+async function testHotStart() {
+  if (!requireConn()) return;
+  const o2 = frontO2();
+  stopLive(); runnerOpen('Partida a quente');
+  const tr = S.demo ? S.tr : null;
+  try {
+    rBody(`<p>Bico que pinga deixa gasolina acumulando no cilindro com o motor desligado. Na partida seguinte, a mistura fica <b>muito rica</b> nos primeiros segundos e o motor pode <b>engasgar ou falhar</b>.</p>
+      <ol class="steps"><li>Motor <b>quente</b> (acima de 80 °C).</li><li>O app pede para desligar, conta ${FAST ? 'alguns segundos' : '20 minutos'} e pede a partida. Deixe o scanner conectado e a tela ligada.</li><li>Na partida, <b>não acelere</b>.</li></ol>
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    await ensureEngine(); const ect = await warmWait(80);
+    const cyls = await misCyls();
+    rBody(`<h3 style="margin-top:0">Desligue o motor</h3><p>Desligue o motor normalmente (pode deixar a chave na ignição) e toque no botão.</p><button class="btn" id="bOff">Desliguei</button>`);
+    await waitBtn('bOff');
+    if (tr) tr.engineOff = true;
+    const wait = FAST ? 3 : 1200, t0 = Date.now(); let skip = false;
+    rBody(`<h3 style="margin-top:0">Esperando o motor “descansar”</h3><div class="big" id="hsT">—</div>
+      <p class="muted small" style="text-align:center">Deixe o capô fechado. Não precisa ficar olhando.</p><button class="btn secondary" id="bSkipW">Já esperei, quero dar a partida</button>`);
+    $('#bSkipW').onclick = () => { skip = true; };
+    while (!skip && (Date.now() - t0) / 1000 < wait) { checkCancel(); $('#hsT').textContent = durTxt(wait - (Date.now() - t0) / 1000); await sleep(1000); }
+    rBody(`<h3 style="margin-top:0">Dê a partida agora</h3><p>Ligue o motor normalmente, <b>sem acelerar</b>. O app começa a medir sozinho.</p><div class="big" id="hsR">—</div>`);
+    if (tr) setTimeout(() => { tr.engineOff = false; tr.startT = Date.now(); }, FAST ? 800 : 3000);
+    const tw = Date.now(); let rpm = null;
+    while (!(num(rpm) && rpm > 400)) { checkCancel(); if (Date.now() - tw > 240000) throw new Error('Não detectei a partida em 4 minutos.'); rpm = await readPid(0x0C).catch(() => null); $('#hsR').textContent = num(rpm) ? fmt(rpm, 0) : '—'; if (!num(rpm)) await sleep(500); }
+    const tStart = Date.now();
+    const pids = [0x0C, o2].filter(p => p && has(p));
+    rBody(`<h3 style="margin-top:0">Medindo os primeiros segundos</h3><div class="tiles">${tl('Rotação', 'hsRr')}${o2 ? tl('Sonda dianteira', 'hsO') : ''}</div><div class="bar"><i id="hsB"></i></div>`);
+    const secs = T(40);
+    const rows = await sampleFor(pids, secs, (r, el) => { setV('hsRr', 0x0C, r[0x0C]); if (o2) setV('hsO', o2, r[o2]); $('#hsB').style.width = Math.min(100, 100 * el / secs) + '%'; });
+    const mis = cyls.length ? await readMisAll(cyls) : {};
+    rows.forEach(r => r.s = (r.t - tStart) / 1000);
+    const first = rows.filter(r => r.s <= 15), later = rows.filter(r => r.s > 15);
+    const lam = r => o2 && PID[o2].u === 'λ' ? r[o2] : null;
+    const fl = first.map(lam).filter(num), richT = (() => { let t = 0; for (let i = 1; i < first.length; i++) if (num(lam(first[i])) && lam(first[i]) < 0.85) t += first[i].s - first[i - 1].s; return t; })();
+    const res = { when: new Date().toISOString(), demo: S.demo, ect, lamMin: fl.length ? Math.min(...fl) : NaN, lamLater: avg(later.map(lam).filter(num)), richT, rpmSd0: sd(first.map(r => r[0x0C]).filter(num)), rpmSd1: sd(later.map(r => r[0x0C]).filter(num)), mis, waited: Math.round((Date.now() - t0) / 1000) };
+    res.verdict = hotVerdict(res);
+    S.tests.hot = res; save();
+    rBody(hotHTML(res) + '<button class="btn" id="bDone">Fechar</button>');
+    $('#rClose').textContent = 'Fechar';
+    await waitBtn('bDone').catch(() => {});
+    runnerClose(); render();
+  } catch (e) { if (tr) { tr.engineOff = false; } runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+}
+function hotVerdict(r) {
+  const misE = Object.entries(r.mis || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  const misTxt = misE.length ? ` Falhas desde a partida: ${misE.map(([c, n]) => `cil. ${c} = ${n}`).join(', ')}.` : '';
+  const short = r.waited < 600 ? ' (esperou menos de 10 min: o resultado vale menos)' : '';
+  if (num(r.lamMin) && r.lamMin < 0.8 && r.richT >= 2) return { level: 'bad', title: 'Gasolina acumulada na partida: sinal de bico pingando', text: `A mistura ficou muito rica (até λ ${fmt(r.lamMin, 3)}) por ~${fmt(r.richT, 0)} s logo depois da partida${short}.${misTxt} ${misE.length ? `O cilindro ${misE[0][0]} é o suspeito.` : 'Faça o “Teste dos bicos” para saber qual.'} Válvula de purga travada aberta também pode causar isso.` };
+  if (misE.length && misE[0][1] >= 3) return { level: 'warn', title: `Falhas logo depois da partida (cilindro ${misE[0][0]})`, text: `A mistura não ficou muito rica, mas o cilindro ${misE[0][0]} falhou no começo.${misTxt} Vela molhada ou bobina fraca nesse cilindro.` };
+  if (r.rpmSd0 > 120) return { level: 'warn', title: 'Partida irregular', text: `A rotação oscilou bastante nos primeiros segundos (±${fmt(r.rpmSd0, 0)} rpm).${misTxt}` };
+  return { level: 'ok', title: 'Partida a quente normal', text: `Sem sinal de gasolina acumulada${num(r.lamMin) ? ` (mínimo λ ${fmt(r.lamMin, 3)})` : ''}${short}.${misTxt}` };
+}
+function hotHTML(r) {
+  const v = r.verdict;
+  return `<div class="verdict ${v.level}"><strong>${esc(v.title)}</strong>${esc(v.text)}</div>
+    <table class="kv"><tr><td>Tempo desligado</td><td>${durTxt(r.waited)}</td></tr>
+    <tr><td>Mistura mais rica nos primeiros 15 s</td><td>${num(r.lamMin) ? 'λ ' + fmt(r.lamMin, 3) : '—'}</td></tr>
+    <tr><td>Tempo com λ abaixo de 0,85</td><td>${fmt(r.richT, 0)} s</td></tr>
+    <tr><td>Mistura depois de 15 s</td><td>${num(r.lamLater) ? 'λ ' + fmt(r.lamLater, 3) : '—'}</td></tr>
+    <tr><td>Rotação nos primeiros 15 s</td><td>±${fmt(r.rpmSd0, 0)} rpm</td></tr></table>
+    <p class="muted small">Um pouco de mistura rica na partida é normal (a central enriquece de propósito). Abaixo de λ 0,80 por vários segundos já é excesso.</p>`;
+}
+
+/* ---------- Falhas com carga: sem carga × com A/C e faróis ---------- */
+async function testLoadMisfire() {
+  if (!requireConn()) return;
+  const cyls = await misCyls().catch(() => []);
+  if (!cyls.length) { showErr('Este carro não informa falhas por cilindro pelo OBD genérico.'); return; }
+  stopLive(); runnerOpen('Falhas com carga');
+  try {
+    rBody(`<p>Bobina e vela fracas costumam falhar <b>só com carga</b>, quando a pressão no cilindro sobe. O app conta as falhas de cada cilindro <b>sem carga</b> e depois <b>com o ar-condicionado e os faróis ligados</b>.</p>
+      <ol class="steps"><li>Motor quente em marcha lenta, P ou ponto morto, freio de mão.</li><li>Fase 1: tudo desligado. Fase 2: A/C no máximo, ventilação no máximo e faróis acesos.</li></ol>
+      <button class="btn" id="bStart">Começar</button>`);
+    await waitBtn('bStart');
+    await ensureEngine(); await warmWait(75);
+    const phase = async (title, instr) => {
+      const secs = T(60), m0 = await readMisAll(cyls);
+      rBody(`<h3 style="margin-top:0">${title}</h3><p>${instr}</p><div class="tiles">${tl('Rotação', 'lmR')}${tl('Bateria', 'lmV')}</div><div class="bar"><i id="lmB"></i></div>`);
+      const rows = await sampleFor([0x0C, 0x42, 0x04].filter(has), secs, (r, el) => { setV('lmR', 0x0C, r[0x0C]); setV('lmV', 0x42, r[0x42]); $('#lmB').style.width = Math.min(100, 100 * el / secs) + '%'; });
+      const m1 = await readMisAll(cyls), d = {};
+      for (const c of cyls) if (num(m0[c]) && num(m1[c])) d[c] = Math.max(0, m1[c] - m0[c]);
+      return { mis: d, rpm: avg(rows.map(r => r[0x0C]).filter(num)), rpmSd: sd(rows.map(r => r[0x0C]).filter(num)), v: avg(rows.map(r => r[0x42]).filter(num)), load: avg(rows.map(r => r[0x04]).filter(num)) };
+    };
+    const a = await phase('Fase 1 de 2: sem carga', 'A/C, faróis e rádio desligados. Não acelere.');
+    rBody(`<h3 style="margin-top:0">Ligue a carga</h3><p>Ligue o <b>ar-condicionado no máximo</b>, a <b>ventilação no máximo</b> e os <b>faróis</b>. Toque quando estiver tudo ligado.</p><button class="btn" id="bLoad">Liguei tudo</button>`);
+    await waitBtn('bLoad');
+    await sleep(FAST ? 300 : 4000);
+    const b = await phase('Fase 2 de 2: com carga', 'Deixe tudo ligado. Não acelere.');
+    const res = { when: new Date().toISOString(), demo: S.demo, a, b, cyls };
+    const sa = Object.values(a.mis).reduce((x, y) => x + y, 0), sb = Object.values(b.mis).reduce((x, y) => x + y, 0);
+    const worse = cyls.filter(c => (b.mis[c] || 0) >= 3 && (b.mis[c] || 0) >= 2 * ((a.mis[c] || 0) + 1));
+    res.verdict = worse.length ? { level: 'bad', title: `Falha aparece com carga: cilindro ${worse.join(' e ')}`, text: `Sem carga ${sa} falha(s); com carga ${sb}. Esse padrão é de faísca fraca: bobina, vela gasta ou óleo no poço da vela ${worse.length > 1 ? 'desses cilindros' : 'desse cilindro'}. Troque a bobina de lugar com a de um cilindro vizinho e repita: se a falha mudar de cilindro, é a bobina.` }
+      : sb + sa === 0 ? { level: 'ok', title: 'Nenhuma falha, com e sem carga', text: 'Em marcha lenta, mesmo com carga, a ignição está firme. Se falha andando, grave um percurso: a carga ao acelerar é bem maior.' }
+      : { level: 'warn', title: `Falhas parecidas com e sem carga (${sa} → ${sb})`, text: 'A carga não piorou. Falha que não depende da carga aponta mais para mistura (bico) ou mecânica do que para faísca.' };
+    S.tests.loadMis = res; save();
+    rBody(loadMisHTML(res) + '<p><b>Pode desligar o A/C e os faróis.</b></p><button class="btn" id="bDone">Fechar</button>');
+    $('#rClose').textContent = 'Fechar';
+    await waitBtn('bDone').catch(() => {});
+    runnerClose(); render();
+  } catch (e) { runnerClose(); if (!(e instanceof Cancel)) showErr(e); render(); }
+}
+function loadMisHTML(r) {
+  const v = r.verdict;
+  return `<div class="verdict ${v.level}"><strong>${esc(v.title)}</strong>${esc(v.text)}</div>
+    <table class="kv"><tr><td></td><td><b>Sem carga</b> · <b>Com carga</b></td></tr>
+    ${r.cyls.map(c => `<tr><td>Cilindro ${c}</td><td>${r.a.mis[c] ?? '—'} · <b>${r.b.mis[c] ?? '—'}</b> falha(s)</td></tr>`).join('')}
+    <tr><td>Rotação</td><td>${fmt(r.a.rpm, 0)} ±${fmt(r.a.rpmSd, 0)} · ${fmt(r.b.rpm, 0)} ±${fmt(r.b.rpmSd, 0)}</td></tr>
+    <tr><td>Carga do motor</td><td>${fmt(r.a.load, 0)}% · ${fmt(r.b.load, 0)}%</td></tr>
+    <tr><td>Bateria</td><td>${fmt(r.a.v, 1)} V · ${fmt(r.b.v, 1)} V</td></tr></table>`;
+}
+
 /* ---------- Check-up geral: nota por sistema em ~1 minuto ---------- */
 const CK_SYS = [['codes', 'Códigos'], ['elec', 'Elétrica'], ['cool', 'Arrefecimento'], ['mix', 'Mistura'], ['ign', 'Ignição'], ['o2', 'Sondas e emissões']];
 async function testCheckup() {
@@ -2718,6 +2929,26 @@ function buildReport() {
       L.push('');
     }
   }
+  if (t.inj?.verdict) {
+    const r = t.inj;
+    L.push(`== TESTE DOS BICOS PELA SONDA (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
+    L.push(`Todos ligados: ${num(r.baseLambda) ? 'λ ' + fmt(r.baseLambda, 3) + ' · ' : ''}${fmt(r.baseRpm, 0)} rpm`);
+    r.rows.forEach(x => L.push(x.skipped ? `  bico ${x.c}: pulado` : `  bico ${x.c} solto: empobreceu ${sgn(x.lean, 2)} | rotação caiu ${fmt(x.drop, 0)} rpm${r.verdict.sus.includes(x.c) ? '  <- SUSPEITO' : ''}`));
+    L.push('Resultado: ' + r.verdict.title + '. ' + r.verdict.text); L.push('');
+  }
+  if (t.hot?.verdict) {
+    const r = t.hot;
+    L.push(`== PARTIDA A QUENTE (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
+    L.push(`Desligado ${durTxt(r.waited)} | λ mínimo nos 15 s: ${num(r.lamMin) ? fmt(r.lamMin, 3) : '—'} | ${fmt(r.richT, 0)} s abaixo de 0,85 | rotação ±${fmt(r.rpmSd0, 0)} | falhas: ${Object.entries(r.mis || {}).map(([c, n]) => `cil${c}=${n}`).join(' ') || '—'}`);
+    L.push('Resultado: ' + r.verdict.title + '. ' + r.verdict.text); L.push('');
+  }
+  if (t.loadMis?.verdict) {
+    const r = t.loadMis;
+    L.push(`== FALHAS COM CARGA (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
+    L.push(`Sem carga: ${r.cyls.map(c => `cil${c}=${r.a.mis[c] ?? '-'}`).join(' ')} | ${fmt(r.a.rpm, 0)} rpm, ${fmt(r.a.v, 1)} V`);
+    L.push(`Com carga: ${r.cyls.map(c => `cil${c}=${r.b.mis[c] ?? '-'}`).join(' ')} | ${fmt(r.b.rpm, 0)} rpm, ${fmt(r.b.v, 1)} V, carga ${fmt(r.b.load, 0)}%`);
+    L.push('Resultado: ' + r.verdict.title + '. ' + r.verdict.text); L.push('');
+  }
   if (t.checkup?.sys) {
     const r = t.checkup;
     L.push(`== CHECK-UP GERAL (${when(r.when)}${r.demo ? ', DEMO' : ''})`);
@@ -3062,6 +3293,21 @@ function renderTests() {
   if (mixFirst) h += renderMixPlan(dis);
   h += renderPlan(dis);
   if (!mixFirst) h += renderMixPlan(dis);
+  const lastRes = (r, html) => r ? `<details><summary class="small">Último resultado (${esc(when(r.when))})</summary>${html(r)}</details>` : '';
+  h += `<h2 style="font-size:15px;color:var(--muted);margin:22px 4px 10px">Injeção e ignição</h2>
+    <div class="card"><h2>Teste dos bicos (pela sonda)</h2><p class="small muted">Solta um bico por vez e mede quanto a mistura empobrece: acha o bico que pinga ou que está entupido, sem bancada.</p>
+      ${lastRes(t.inj, injHTML)}<button class="btn" id="bInj" ${dis}>Rodar teste (~3 min)</button></div>
+    <div class="card"><h2>Partida a quente</h2><p class="small muted">Motor quente, desliga, espera 20 min e dá a partida: mostra se acumula gasolina no cilindro (bico pingando).</p>
+      ${lastRes(t.hot, hotHTML)}<button class="btn" id="bHot" ${dis}>Rodar teste (~22 min)</button></div>
+    <div class="card"><h2>Falhas com carga</h2><p class="small muted">Conta as falhas por cilindro sem carga e com A/C + faróis: bobina e vela fracas falham com carga.</p>
+      ${lastRes(t.loadMis, loadMisHTML)}<button class="btn" id="bLoadMis" ${dis}>Rodar teste (~2,5 min)</button></div>
+    <div class="card"><h2>Pressão de combustível (manômetro)</h2>
+      <p class="small">O OBD genérico do N46 não informa a pressão. Com um manômetro de combustível (dá para alugar ou fazer numa oficina de injeção):</p>
+      <ol class="steps small"><li>Ligue o manômetro na linha de combustível (algumas flautas têm válvula de teste; se não, a oficina adapta na mangueira).</li>
+      <li>Ligue a ignição (sem dar partida) para a bomba pressurizar. Com o motor ligado, o N46 trabalha por volta de 3,5 bar (confira o valor da sua versão).</li>
+      <li><b>Pressão alta</b> deixa a mistura rica em toda a faixa (regulador no filtro, dentro do tanque).</li>
+      <li><b>Queda de pressão:</b> desligue e observe 10 minutos. Se cair rápido, tem vazamento: bico pingando ou válvula de retenção da bomba.</li></ol>
+      <p class="small muted">Gasolina sob pressão: faça ao ar livre, longe de faísca, com pano e extintor por perto.</p></div>`;
   h += `<h2 style="font-size:15px;color:var(--muted);margin:22px 4px 10px">Desempenho</h2>
     <div class="card"><h2>Aceleração e resposta</h2><p class="small muted">Mede o carro de verdade usando a velocidade e o giro que a central informa. Bom para comparar antes e depois de um conserto.</p>
       ${perfHTML()}
@@ -3127,6 +3373,9 @@ function renderTests() {
   el.querySelectorAll('[data-mact]').forEach(b => b.onclick = () => ({ o2: testO2, fuel: testFuel, maf: testMaf, purge: testPurge })[b.dataset.mact]());
   $('#bO2')?.addEventListener('click', testO2);
   $('#bMaf')?.addEventListener('click', testMaf);
+  $('#bInj')?.addEventListener('click', testInjectors);
+  $('#bHot')?.addEventListener('click', testHotStart);
+  $('#bLoadMis')?.addEventListener('click', testLoadMisfire);
   $('#bP0100')?.addEventListener('click', () => testAccel('0-100'));
   $('#bP60100')?.addEventListener('click', () => testAccel('60-100'));
   $('#bPedal')?.addEventListener('click', testPedal);
